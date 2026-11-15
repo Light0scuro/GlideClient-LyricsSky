@@ -3,23 +3,27 @@ package me.eldodebug.soar.management.mods.impl;
 import java.awt.Color;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import org.lwjgl.opengl.GL11;
-
 import me.eldodebug.soar.Glide;
+import me.eldodebug.soar.gui.GuiEditHUD;
+import me.eldodebug.soar.gui.GuiLyricsStudio;
 import me.eldodebug.soar.management.event.EventTarget;
 import me.eldodebug.soar.management.event.impl.EventRender2D;
 import me.eldodebug.soar.management.event.impl.EventRender3D;
 import me.eldodebug.soar.management.event.impl.EventTick;
 import me.eldodebug.soar.management.language.TranslateText;
-import me.eldodebug.soar.management.mods.Mod;
-import me.eldodebug.soar.management.mods.ModCategory;
+import me.eldodebug.soar.management.mods.HUDMod;
+import me.eldodebug.soar.management.mods.impl.lyricsky.FontCatalog;
+import me.eldodebug.soar.management.mods.impl.lyricsky.LookCatalog;
 import me.eldodebug.soar.management.mods.impl.lyricsky.LyricFonts;
 import me.eldodebug.soar.management.mods.impl.lyricsky.LyricLine;
 import me.eldodebug.soar.management.mods.impl.lyricsky.LyricsProvider;
+import me.eldodebug.soar.management.mods.impl.lyricsky.NvgFonts;
 import me.eldodebug.soar.management.mods.impl.lyricsky.SkyMath;
 import me.eldodebug.soar.management.mods.impl.lyricsky.SpotifyBridge;
 import me.eldodebug.soar.management.mods.impl.lyricsky.WordAnim;
@@ -29,8 +33,10 @@ import me.eldodebug.soar.management.mods.settings.impl.ComboSetting;
 import me.eldodebug.soar.management.mods.settings.impl.NumberSetting;
 import me.eldodebug.soar.management.mods.settings.impl.TextSetting;
 import me.eldodebug.soar.management.mods.settings.impl.combo.Option;
+import me.eldodebug.soar.management.nanovg.NanoVGManager;
+import me.eldodebug.soar.management.nanovg.font.Font;
 import me.eldodebug.soar.management.notification.NotificationType;
-import net.minecraft.client.gui.Gui;
+import me.eldodebug.soar.utils.ColorUtils;
 import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.Tessellator;
@@ -41,16 +47,18 @@ import net.minecraft.util.MathHelper;
 import net.minecraft.util.Vec3;
 
 /**
- * Lyrics sincronizzate della canzone Spotify in ascolto, in tre modalita':
- * Sky (scritte in grande nel cielo, sulla cupola attorno a te), Floating (davanti a te, sempre
- * dove guardi) e Screen (sottotitoli sullo schermo). Parola per parola o a riga intera, con preset
- * di stile, gradiente o colore che segue il cielo, scheda "now playing" e barra karaoke in alto.
+ * Lyrics sincronizzate della canzone Spotify in ascolto.
  *
- * Ottimizzazione: rete e lettura di Spotify girano su thread separati; le parole sono texture in cache
- * (colori e gradiente sono solo colori dei vertici); nessuna allocazione per frame; si disegnano solo
- * le righe nella finestra di tempo visibile e davanti alla camera.
+ * Nel mondo: Sky (scritte in grande sulla cupola attorno a te) o Floating (davanti a te, sempre dove guardi).
+ * Sull'HUD (spostabile e ridimensionabile nell'editor di Glide): barra karaoke e/o sottotitoli.
+ * Parola per parola o a riga intera, con preset di stile, gradiente o colore del cielo, scheda "now playing"
+ * e una schermata "Lyrics Studio" con anteprima dal vivo.
+ *
+ * Ottimizzazione: rete e lettura di Spotify girano su thread separati; nel mondo le parole sono texture in
+ * cache (colori e gradiente sono solo colori dei vertici); nessuna allocazione per frame nel mondo; si
+ * disegnano solo le righe nella finestra di tempo visibile e davanti alla camera.
  */
-public class LyricsSkyMod extends Mod {
+public class LyricsSkyMod extends HUDMod {
 
 	private static final List<LyricLine> EMPTY = Collections.emptyList();
 
@@ -60,32 +68,11 @@ public class LyricsSkyMod extends Mod {
 	private static final float ROW_LIMIT_FLOAT = 460f;
 	private static final double CARD_SECS = 5.0;
 
-	/** Un preset di stile: font e due colori del gradiente. */
-	private static final class Look {
+	// HUD, in unita' non scalate
+	private static final float BAR_W = 270f, BAR_H = 20f, SUB_W = 380f, SUB_SIZE = 15f;
 
-		final TranslateText key;
-		final String font;
-		final float[] a = new float[3], b = new float[3];
-
-		Look(TranslateText key, String font, int ar, int ag, int ab, int br, int bg, int bb) {
-			this.key = key;
-			this.font = font;
-			a[0] = ar / 255f; a[1] = ag / 255f; a[2] = ab / 255f;
-			b[0] = br / 255f; b[1] = bg / 255f; b[2] = bb / 255f;
-		}
-	}
-
-	private static final Look[] LOOKS = {
-		new Look(TranslateText.LYRICS_LOOK_LAVENDER, "poppins", 255, 255, 255, 196, 181, 253),
-		new Look(TranslateText.LYRICS_LOOK_DREAMY, "caveat", 255, 255, 255, 251, 182, 206),
-		new Look(TranslateText.LYRICS_LOOK_FIGHT, "kanit", 94, 234, 212, 203, 213, 225),
-		new Look(TranslateText.LYRICS_LOOK_COMIC, "fredoka", 253, 224, 71, 244, 114, 182),
-		new Look(TranslateText.LYRICS_LOOK_SCRIPT, "pacifico", 244, 114, 182, 167, 139, 250),
-		new Look(TranslateText.LYRICS_LOOK_FIRE, "bebas", 253, 224, 71, 239, 68, 68),
-		new Look(TranslateText.LYRICS_LOOK_ICE, "montserrat", 224, 242, 254, 125, 211, 252),
-		new Look(TranslateText.LYRICS_LOOK_ROYAL, "unbounded", 167, 139, 250, 250, 204, 21),
-		new Look(TranslateText.LYRICS_LOOK_CLEAN, "medium", 255, 255, 255, 203, 213, 225)
-	};
+	private static final String[] ANIM_NAMES = { "pop", "fade", "rise", "zoom" };
+	private static final String[] CASE_NAMES = { "normal", "upper", "lower" };
 
 	private static ArrayList<Option> opts(TranslateText... keys) {
 
@@ -98,45 +85,92 @@ public class LyricsSkyMod extends Mod {
 		return list;
 	}
 
-	private ComboSetting whereSetting = new ComboSetting(TranslateText.LYRICS_WHERE, this, TranslateText.LYRICS_WHERE_SKY,
-			opts(TranslateText.LYRICS_WHERE_SKY, TranslateText.LYRICS_WHERE_FLOATING, TranslateText.LYRICS_WHERE_SCREEN));
-	private ComboSetting showSetting = new ComboSetting(TranslateText.LYRICS_SHOW, this, TranslateText.LYRICS_SHOW_WORD,
+	/** Opzioni di un combo a partire da un prefisso e dagli id (es. LYRICS_FONT_ + "poppins"). */
+	private static ArrayList<Option> optsFor(String prefix, String... ids) {
+
+		ArrayList<Option> list = new ArrayList<Option>();
+
+		for (String id : ids) {
+			list.add(new Option(TranslateText.valueOf(prefix + id.toUpperCase(Locale.ROOT))));
+		}
+
+		return list;
+	}
+
+	private static String[] fontIds() {
+
+		String[] ids = new String[FontCatalog.ALL.length];
+
+		for (int i = 0; i < ids.length; i++) {
+			ids[i] = FontCatalog.ALL[i].id;
+		}
+
+		return ids;
+	}
+
+	private static String[] lookIds() {
+
+		String[] ids = new String[LookCatalog.ALL.length];
+
+		for (int i = 0; i < ids.length; i++) {
+			ids[i] = LookCatalog.ALL[i].id;
+		}
+
+		return ids;
+	}
+
+	// ---- dove e come
+
+	public ComboSetting whereSetting = new ComboSetting(TranslateText.LYRICS_WHERE, this, TranslateText.LYRICS_WHERE_SKY,
+			opts(TranslateText.LYRICS_WHERE_SKY, TranslateText.LYRICS_WHERE_FLOATING, TranslateText.LYRICS_WHERE_OFF));
+	public ComboSetting showSetting = new ComboSetting(TranslateText.LYRICS_SHOW, this, TranslateText.LYRICS_SHOW_WORD,
 			opts(TranslateText.LYRICS_SHOW_WORD, TranslateText.LYRICS_SHOW_LINE));
-	private BooleanSetting followSetting = new BooleanSetting(TranslateText.FOLLOW_VIEW, this, true);
+	public BooleanSetting followSetting = new BooleanSetting(TranslateText.FOLLOW_VIEW, this, true);
 
-	private ComboSetting lookSetting = new ComboSetting(TranslateText.LYRICS_LOOK, this, TranslateText.LYRICS_LOOK_LAVENDER,
-			opts(TranslateText.LYRICS_LOOK_LAVENDER, TranslateText.LYRICS_LOOK_DREAMY, TranslateText.LYRICS_LOOK_FIGHT,
-					TranslateText.LYRICS_LOOK_COMIC, TranslateText.LYRICS_LOOK_SCRIPT, TranslateText.LYRICS_LOOK_FIRE,
-					TranslateText.LYRICS_LOOK_ICE, TranslateText.LYRICS_LOOK_ROYAL, TranslateText.LYRICS_LOOK_CLEAN,
-					TranslateText.LYRICS_LOOK_CUSTOM));
-	private ComboSetting fontSetting = new ComboSetting(TranslateText.LYRICS_FONT, this, TranslateText.LYRICS_FONT_POPPINS,
-			opts(TranslateText.LYRICS_FONT_POPPINS, TranslateText.LYRICS_FONT_MONTSERRAT, TranslateText.LYRICS_FONT_KANIT,
-					TranslateText.LYRICS_FONT_FREDOKA, TranslateText.LYRICS_FONT_UNBOUNDED, TranslateText.LYRICS_FONT_BEBAS,
-					TranslateText.LYRICS_FONT_PACIFICO, TranslateText.LYRICS_FONT_CAVEAT, TranslateText.LYRICS_FONT_SEMIBOLD,
-					TranslateText.LYRICS_FONT_MOJANGLES, TranslateText.LYRICS_FONT_SANS, TranslateText.LYRICS_FONT_SERIF,
-					TranslateText.LYRICS_FONT_MONO, TranslateText.LYRICS_FONT_CUSTOM));
-	private TextSetting customFontSetting = new TextSetting(TranslateText.LYRICS_CUSTOM_FONT, this, "");
+	// ---- stile
+	public ComboSetting lookSetting = new ComboSetting(TranslateText.LYRICS_LOOK, this, TranslateText.LYRICS_LOOK_LAVENDER, optsFor("LYRICS_LOOK_", lookIds()));
+	public ComboSetting animationSetting = new ComboSetting(TranslateText.LYRICS_ANIMATION, this, TranslateText.LYRICS_ANIM_POP,
+			opts(TranslateText.LYRICS_ANIM_POP, TranslateText.LYRICS_ANIM_FADE, TranslateText.LYRICS_ANIM_RISE, TranslateText.LYRICS_ANIM_ZOOM));
+	public ComboSetting caseSetting = new ComboSetting(TranslateText.LYRICS_CASE, this, TranslateText.LYRICS_CASE_NORMAL,
+			opts(TranslateText.LYRICS_CASE_NORMAL, TranslateText.LYRICS_CASE_UPPER, TranslateText.LYRICS_CASE_LOWER));
+	public ComboSetting fontSetting = new ComboSetting(TranslateText.LYRICS_FONT, this, TranslateText.LYRICS_FONT_POPPINS, optsFor("LYRICS_FONT_", fontIds()));
+	public TextSetting customFontSetting = new TextSetting(TranslateText.LYRICS_CUSTOM_FONT, this, "");
 
-	private ComboSetting colorModeSetting = new ComboSetting(TranslateText.LYRICS_COLOR_MODE, this, TranslateText.LYRICS_COLOR_GRADIENT,
+	public ComboSetting colorModeSetting = new ComboSetting(TranslateText.LYRICS_COLOR_MODE, this, TranslateText.LYRICS_COLOR_GRADIENT,
 			opts(TranslateText.LYRICS_COLOR_GRADIENT, TranslateText.LYRICS_COLOR_ONE, TranslateText.LYRICS_COLOR_SKY));
-	private ColorSetting gradientStartSetting = new ColorSetting(TranslateText.LYRICS_GRADIENT_START, this, new Color(167, 139, 250), false);
-	private ColorSetting gradientEndSetting = new ColorSetting(TranslateText.LYRICS_GRADIENT_END, this, new Color(94, 234, 212), false);
-	private ColorSetting otherColorSetting = new ColorSetting(TranslateText.OTHER_LINES_COLOR, this, new Color(190, 190, 205), false);
+	public ColorSetting gradientStartSetting = new ColorSetting(TranslateText.LYRICS_GRADIENT_START, this, new Color(255, 255, 255), false);
+	public ColorSetting gradientEndSetting = new ColorSetting(TranslateText.LYRICS_GRADIENT_END, this, new Color(196, 181, 253), false);
+	public ColorSetting otherColorSetting = new ColorSetting(TranslateText.OTHER_LINES_COLOR, this, new Color(190, 190, 205), false);
 
-	private NumberSetting scaleSetting = new NumberSetting(TranslateText.SCALE, this, 1.4, 0.3, 4.0, false);
-	private NumberSetting distanceSetting = new NumberSetting(TranslateText.DISTANCE, this, 18, 5, 60, true);
-	private NumberSetting heightSetting = new NumberSetting(TranslateText.HEIGHT, this, 28, 0, 80, true);
-	private NumberSetting spreadSetting = new NumberSetting(TranslateText.LYRICS_SPREAD, this, 35, 10, 90, true);
-	private NumberSetting tiltSetting = new NumberSetting(TranslateText.LYRICS_TILT, this, 8, 0, 30, true);
-	private NumberSetting fadeSetting = new NumberSetting(TranslateText.LYRICS_FADE_TIME, this, 1.8, 0.5, 5.0, false);
-	private NumberSetting linesSetting = new NumberSetting(TranslateText.LINES_SHOWN, this, 3, 1, 6, true);
-	private NumberSetting offsetSetting = new NumberSetting(TranslateText.TIMING_OFFSET, this, 0, -3000, 3000, true);
+	public NumberSetting opacitySetting = new NumberSetting(TranslateText.LYRICS_OPACITY, this, 1.0, 0.1, 1.0, false);
+	public NumberSetting emphasisSetting = new NumberSetting(TranslateText.LYRICS_EMPHASIS, this, 32, 0, 80, true);
+	public BooleanSetting glowSetting = new BooleanSetting(TranslateText.LYRICS_GLOW, this, false);
+	public BooleanSetting shadowSetting = new BooleanSetting(TranslateText.SHADOW, this, true);
 
-	private BooleanSetting curveSetting = new BooleanSetting(TranslateText.LYRICS_CURVE, this, true);
-	private BooleanSetting shadowSetting = new BooleanSetting(TranslateText.SHADOW, this, true);
-	private BooleanSetting titleCardSetting = new BooleanSetting(TranslateText.LYRICS_TITLE_CARD, this, true);
-	private BooleanSetting extraSourceSetting = new BooleanSetting(TranslateText.LYRICS_EXTRA_SOURCE, this, true);
-	private BooleanSetting barSetting = new BooleanSetting(TranslateText.LYRICS_TOP_BAR, this, true);
+	// ---- geometria nel mondo
+	public NumberSetting scaleSetting = new NumberSetting(TranslateText.SCALE, this, 1.4, 0.3, 4.0, false);
+	public NumberSetting distanceSetting = new NumberSetting(TranslateText.DISTANCE, this, 18, 5, 60, true);
+	public NumberSetting heightSetting = new NumberSetting(TranslateText.HEIGHT, this, 28, 0, 80, true);
+	public NumberSetting spreadSetting = new NumberSetting(TranslateText.LYRICS_SPREAD, this, 35, 10, 90, true);
+	public NumberSetting tiltSetting = new NumberSetting(TranslateText.LYRICS_TILT, this, 8, 0, 30, true);
+	public NumberSetting fadeSetting = new NumberSetting(TranslateText.LYRICS_FADE_TIME, this, 1.8, 0.5, 5.0, false);
+	public NumberSetting linesSetting = new NumberSetting(TranslateText.LINES_SHOWN, this, 3, 1, 6, true);
+	public BooleanSetting curveSetting = new BooleanSetting(TranslateText.LYRICS_CURVE, this, true);
+	public BooleanSetting titleCardSetting = new BooleanSetting(TranslateText.LYRICS_TITLE_CARD, this, true);
+
+	// ---- HUD
+	public ComboSetting hudSetting = new ComboSetting(TranslateText.LYRICS_HUD, this, TranslateText.LYRICS_HUD_BAR,
+			opts(TranslateText.LYRICS_HUD_BAR, TranslateText.LYRICS_HUD_SUBS, TranslateText.LYRICS_HUD_BOTH, TranslateText.LYRICS_HUD_OFF));
+	public BooleanSetting hudTimeSetting = new BooleanSetting(TranslateText.LYRICS_HUD_TIME, this, true);
+	public BooleanSetting hudEqSetting = new BooleanSetting(TranslateText.LYRICS_HUD_EQ, this, true);
+
+	// ---- fonti e sincronizzazione
+	public NumberSetting offsetSetting = new NumberSetting(TranslateText.TIMING_OFFSET, this, 0, -3000, 3000, true);
+	public BooleanSetting extraSourceSetting = new BooleanSetting(TranslateText.LYRICS_EXTRA_SOURCE, this, true);
+	public BooleanSetting hidePausedSetting = new BooleanSetting(TranslateText.LYRICS_HIDE_PAUSED, this, false);
+
+	/** "Pulsante": quando viene acceso apre il Lyrics Studio e si rispegne da solo. */
+	public BooleanSetting openStudioSetting = new BooleanSetting(TranslateText.LYRICS_OPEN_STUDIO, this, false);
 
 	private final SpotifyBridge bridge = new SpotifyBridge();
 	private final LyricFonts fonts = new LyricFonts();
@@ -151,6 +185,12 @@ public class LyricsSkyMod extends Mod {
 	private long cardStartNano;
 
 	private String lastFontId = "", lastCustom = "";
+	private Option lastLook;
+
+	// impostazioni lette una volta per frame
+	private int fCase, fAnim;
+	private float fEmph, fOpacity;
+	private boolean fGlow, fShadow;
 
 	// posizioni delle righe nel cielo, riusate (nessuna allocazione per frame)
 	private static final class Placement {
@@ -168,19 +208,21 @@ public class LyricsSkyMod extends Mod {
 	private final float[] gs = new float[3], ge = new float[3], un = new float[3], cl = new float[3], cr = new float[3];
 	private final float[] pos = new float[4];
 
-	// barra in alto e sottotitoli
-	private ScaledResolution scaled;
-	private int lastDW, lastDH, lastGui;
+	// HUD
+	private Font hudFont;
+	private boolean positioned;
 	private String timeStr = "0:00";
 	private int timeSec = -1;
 	private float barScroll;
 	private long lastBarNano;
-	private final LyricFonts.Word[] barWords = new LyricFonts.Word[64];
-	private final float[] barX = new float[64];
+	private final String[] hudWords = new String[64];
+	private final float[] hudX = new float[64], hudW = new float[64], hudRowW = new float[64];
+	private final int[] hudRow = new int[64];
+	private final List<LyricLine> demoLines = Arrays.asList(new LyricLine(0, "Your lyrics will appear here"), new LyricLine(4000, "Move and resize this box"));
 
 	public LyricsSkyMod() {
 
-		super(TranslateText.LYRICS_SKY, TranslateText.LYRICS_SKY_DESCRIPTION, ModCategory.RENDER, "spotify lyrics sky music karaoke");
+		super(TranslateText.LYRICS_SKY, TranslateText.LYRICS_SKY_DESCRIPTION, "spotify lyrics sky music karaoke");
 
 		for (int i = 0; i < placements.length; i++) {
 			placements[i] = new Placement();
@@ -202,14 +244,13 @@ public class LyricsSkyMod extends Mod {
 			return;
 		}
 
-		// cartella dove l'utente puo' mettere i propri font (.ttf / .otf)
+		// cartelle dove l'utente puo' mettere i propri font (.ttf / .otf) e i file .lrc personali
 		new File(Glide.getInstance().getFileManager().getGlideDir(), "fonts").mkdirs();
-
-		// cartella per i file .lrc personali ("Artista - Titolo.lrc"): hanno la precedenza sulle fonti online
 		new File(Glide.getInstance().getFileManager().getGlideDir(), "lyrics").mkdirs();
 
 		currentKey = "";
 		skyInit = false;
+		lastLook = null;
 		bridge.start();
 	}
 
@@ -237,17 +278,62 @@ public class LyricsSkyMod extends Mod {
 		return whereSetting.getOption().getTranslate();
 	}
 
-	private Look currentLook() {
+	private TranslateText hud() {
+		return hudSetting.getOption().getTranslate();
+	}
 
-		TranslateText k = lookSetting.getOption().getTranslate();
+	/** Id dopo il prefisso (es. LYRICS_FONT_POPPINS -> poppins). I prefissi usati hanno tutti 12 caratteri. */
+	private static String idOf(TranslateText t) {
+		return t.name().substring(12).toLowerCase(Locale.ROOT);
+	}
 
-		for (Look l : LOOKS) {
-			if (l.key == k) {
-				return l;
-			}
+	// ------------------------------------------------------------------ preset
+
+	private static Option optionFor(ComboSetting setting, String prefix, String id) {
+		return setting.getOptionByNameKey(TranslateText.valueOf(prefix + id.toUpperCase(Locale.ROOT)).getKey());
+	}
+
+	private static void setColor(ColorSetting cs, float[] rgb) {
+
+		Color c = new Color(Math.round(rgb[0] * 255f), Math.round(rgb[1] * 255f), Math.round(rgb[2] * 255f));
+
+		// il selettore colore lavora in HSB: teniamo allineati anche quei valori
+		cs.setColor(c);
+		cs.setHue(ColorUtils.getHue(c));
+		cs.setSaturation(ColorUtils.getSaturation(c));
+		cs.setBrightness(ColorUtils.getBrightness(c));
+	}
+
+	/** Copia nelle impostazioni font, colori, maiuscole, glow e animazione del preset (poi restano modificabili). */
+	public void applyLook(LookCatalog.Look look) {
+
+		if (look == null || look.isCustom()) {
+			return;
 		}
 
-		return null;
+		fontSetting.setOption(optionFor(fontSetting, "LYRICS_FONT_", look.font));
+		setColor(gradientStartSetting, look.a);
+		setColor(gradientEndSetting, look.b);
+		caseSetting.setOption(optionFor(caseSetting, "LYRICS_CASE_", CASE_NAMES[look.textCase]));
+		glowSetting.setToggled(look.glow);
+		animationSetting.setOption(optionFor(animationSetting, "LYRICS_ANIM_", ANIM_NAMES[look.anim]));
+	}
+
+	/** Sceglie un preset (usato dallo Studio): lo registra e ne applica i valori. */
+	public void selectLook(LookCatalog.Look look) {
+
+		lookSetting.setOption(optionFor(lookSetting, "LYRICS_LOOK_", look.id));
+		lastLook = lookSetting.getOption();
+		applyLook(look);
+	}
+
+	public LookCatalog.Look currentLook() {
+		return LookCatalog.find(idOf(lookSetting.getOption().getTranslate()));
+	}
+
+	/** Id del font scelto (voce del catalogo o "custom"). */
+	public String currentFontId() {
+		return idOf(fontSetting.getOption().getTranslate());
 	}
 
 	// ------------------------------------------------------------------ logica (tick)
@@ -256,6 +342,21 @@ public class LyricsSkyMod extends Mod {
 	public void onTick(EventTick event) {
 
 		updateFont();
+
+		// preset scelto dal menu: copia i suoi valori nelle impostazioni (restano poi modificabili)
+		Option look = lookSetting.getOption();
+
+		if (lastLook == null) {
+			lastLook = look;
+		} else if (look != lastLook) {
+			lastLook = look;
+			applyLook(currentLook());
+		}
+
+		if (openStudioSetting.isToggled()) {
+			openStudioSetting.setToggled(false);
+			mc.displayGuiScreen(new GuiLyricsStudio(this, mc.currentScreen));
+		}
 
 		if (notFoundPending) {
 			notFoundPending = false;
@@ -281,7 +382,6 @@ public class LyricsSkyMod extends Mod {
 		resetPlacements();
 
 		final int gen = generation.incrementAndGet();
-
 		File lyricsDir = new File(Glide.getInstance().getFileManager().getGlideDir(), "lyrics");
 
 		LyricsProvider.fetch(s.artist, s.title, s.durationMs, lyricsDir, extraSourceSetting.isToggled(), new LyricsProvider.Callback() {
@@ -301,27 +401,9 @@ public class LyricsSkyMod extends Mod {
 		});
 	}
 
-	private static String fontIdFor(TranslateText t) {
-
-		return t == TranslateText.LYRICS_FONT_MONTSERRAT ? "montserrat"
-				: t == TranslateText.LYRICS_FONT_KANIT ? "kanit"
-						: t == TranslateText.LYRICS_FONT_FREDOKA ? "fredoka"
-								: t == TranslateText.LYRICS_FONT_UNBOUNDED ? "unbounded"
-										: t == TranslateText.LYRICS_FONT_BEBAS ? "bebas"
-												: t == TranslateText.LYRICS_FONT_PACIFICO ? "pacifico"
-														: t == TranslateText.LYRICS_FONT_CAVEAT ? "caveat"
-																: t == TranslateText.LYRICS_FONT_SEMIBOLD ? "semibold"
-																		: t == TranslateText.LYRICS_FONT_MOJANGLES ? "mojangles"
-																				: t == TranslateText.LYRICS_FONT_SANS ? "sans"
-																						: t == TranslateText.LYRICS_FONT_SERIF ? "serif"
-																								: t == TranslateText.LYRICS_FONT_MONO ? "mono"
-																										: t == TranslateText.LYRICS_FONT_CUSTOM ? "custom" : "poppins";
-	}
-
 	private void updateFont() {
 
-		Look look = currentLook();
-		String id = look != null ? look.font : fontIdFor(fontSetting.getOption().getTranslate());
+		String id = currentFontId();
 		String custom = customFontSetting.getText();
 
 		if (fonts.isReady() && id.equals(lastFontId) && (!id.equals("custom") || custom.equals(lastCustom))) {
@@ -331,8 +413,29 @@ public class LyricsSkyMod extends Mod {
 		lastFontId = id;
 		lastCustom = custom;
 
-		File dir = new File(Glide.getInstance().getFileManager().getGlideDir(), "fonts");
-		fonts.configure(id + '|' + (id.equals("custom") ? custom : ""), LyricFonts.load(id, custom, dir));
+		fonts.configure(id + '|' + (id.equals("custom") ? custom : ""), LyricFonts.load(id, custom, fontsDir()));
+	}
+
+	public int caseMode() {
+
+		TranslateText c = caseSetting.getOption().getTranslate();
+		return c == TranslateText.LYRICS_CASE_UPPER ? LookCatalog.CASE_UPPER : (c == TranslateText.LYRICS_CASE_LOWER ? LookCatalog.CASE_LOWER : LookCatalog.CASE_NORMAL);
+	}
+
+	public int animMode() {
+
+		TranslateText a = animationSetting.getOption().getTranslate();
+		return a == TranslateText.LYRICS_ANIM_FADE ? LookCatalog.ANIM_FADE : (a == TranslateText.LYRICS_ANIM_RISE ? LookCatalog.ANIM_RISE : (a == TranslateText.LYRICS_ANIM_ZOOM ? LookCatalog.ANIM_ZOOM : LookCatalog.ANIM_POP));
+	}
+
+	private void readSettings() {
+
+		fCase = caseMode();
+		fAnim = animMode();
+		fEmph = emphasisSetting.getValueFloat() / 100f;
+		fOpacity = opacitySetting.getValueFloat();
+		fGlow = glowSetting.isToggled();
+		fShadow = shadowSetting.isToggled();
 	}
 
 	private double songTime(SpotifyBridge.Snapshot s, long now) {
@@ -387,24 +490,17 @@ public class LyricsSkyMod extends Mod {
 		dst[2] = c.getBlue() / 255f;
 	}
 
-	/** Colori della frame: gradiente (da preset o da impostazioni), colore unico o colore del cielo. */
+	/** Colori della frame: gradiente (dalle impostazioni), colore unico o colore del cielo. */
 	private void prepareColors(float pt, Entity view) {
 
-		Look look = currentLook();
-
-		if (look != null) {
-			System.arraycopy(look.a, 0, gs, 0, 3);
-			System.arraycopy(look.b, 0, ge, 0, 3);
-		} else {
-			load(gs, gradientStartSetting.getColor());
-			load(ge, gradientEndSetting.getColor());
-		}
+		load(gs, gradientStartSetting.getColor());
+		load(ge, gradientEndSetting.getColor());
 
 		TranslateText mode = colorModeSetting.getOption().getTranslate();
 
 		if (mode == TranslateText.LYRICS_COLOR_ONE) {
 			System.arraycopy(gs, 0, ge, 0, 3);
-		} else if (mode == TranslateText.LYRICS_COLOR_SKY && mc.theWorld != null) {
+		} else if (mode == TranslateText.LYRICS_COLOR_SKY && mc.theWorld != null && view != null) {
 
 			// tinta chiara del colore del cielo, cosi' il testo "si intona" con l'ora e il bioma
 			Vec3 sky = mc.theWorld.getSkyColor(view, pt);
@@ -430,7 +526,18 @@ public class LyricsSkyMod extends Mod {
 		}
 	}
 
-	// ------------------------------------------------------------------ disegno di una parola
+	private File fontsDirCache;
+
+	public File fontsDir() {
+
+		if (fontsDirCache == null) {
+			fontsDirCache = new File(Glide.getInstance().getFileManager().getGlideDir(), "fonts");
+		}
+
+		return fontsDirCache;
+	}
+
+	// ------------------------------------------------------------------ disegno di una parola (mondo)
 
 	private static void quad(WorldRenderer wr, float x0, float y0, float x1, float y1,
 			float rl, float gl, float bl, float rr, float gr, float br, float a) {
@@ -441,16 +548,21 @@ public class LyricsSkyMod extends Mod {
 		wr.pos(x1, y0, 0.0).tex(1.0, 0.0).color(rr, gr, br, a).endVertex();
 	}
 
-	/** Disegna una parola centrata in (cx, cy); sc = fattore di scala totale (testo -> unita' correnti). */
+	/** Disegna una parola centrata in (cx, cy); sc = fattore di scala. Alone, ombra e testo in un'unica chiamata. */
 	private void drawWord(Tessellator tess, WorldRenderer wr, LyricFonts.Word w, float cx, float cy, float sc,
-			float[] left, float[] right, float a, boolean shadow) {
+			float[] left, float[] right, float a) {
 
 		float hw = (w.adv / 2f + LyricFonts.PAD) * sc, hh = w.h / 2f * sc;
 
 		GlStateManager.bindTexture(w.tex);
 		wr.begin(7, DefaultVertexFormats.POSITION_TEX_COLOR);
 
-		if (shadow) {
+		if (fGlow) {
+			// alone: una copia piu' grande e molto trasparente nel colore del testo
+			quad(wr, cx - hw * 1.2f, cy - hh * 1.2f, cx + hw * 1.2f, cy + hh * 1.2f, left[0], left[1], left[2], right[0], right[1], right[2], a * 0.3f);
+		}
+
+		if (fShadow) {
 			float off = w.h * 0.045f * sc;
 			quad(wr, cx - hw + off, cy - hh + off * 1.3f, cx + hw + off, cy + hh + off * 1.3f, 0f, 0f, 0f, 0f, 0f, 0f, a * 0.5f);
 		}
@@ -490,9 +602,11 @@ public class LyricsSkyMod extends Mod {
 		TranslateText where = where();
 
 		if (s == null || mc.theWorld == null || view == null || mc.gameSettings.hideGUI || !fonts.isReady()
-				|| where == TranslateText.LYRICS_WHERE_SCREEN) {
+				|| where == TranslateText.LYRICS_WHERE_OFF || (hidePausedSetting.isToggled() && !s.playing)) {
 			return;
 		}
+
+		readSettings();
 
 		long now = System.nanoTime();
 		float pt = event.getPartialTicks();
@@ -564,7 +678,6 @@ public class LyricsSkyMod extends Mod {
 		boolean reveal = showSetting.getOption().getTranslate() == TranslateText.LYRICS_SHOW_WORD;
 		boolean curved = sky && curveSetting.isToggled();
 		boolean follow = followSetting.isToggled();
-		boolean shadow = shadowSetting.isToggled();
 		float userScale = scaleSetting.getValueFloat();
 		float rowLimit = sky ? ROW_LIMIT_SKY : ROW_LIMIT_FLOAT;
 		float rowH = fonts.height(LyricFonts.BIG) * 1.12f;
@@ -613,7 +726,7 @@ public class LyricsSkyMod extends Mod {
 
 			float fadeIn = WordAnim.clamp01((float) ((t - (start - 250.0)) / 350.0));
 			float fo = t > spanEnd ? WordAnim.clamp01((float) ((t - spanEnd) / fadeMs)) : 0f;
-			float alpha = (1f - (1f - fadeIn) * (1f - fadeIn)) * (1f - fo * fo);
+			float alpha = (1f - (1f - fadeIn) * (1f - fadeIn)) * (1f - fo * fo) * fOpacity;
 
 			if (alpha < 0.01f) {
 				continue;
@@ -623,7 +736,7 @@ public class LyricsSkyMod extends Mod {
 			float c1 = 1.70158f, c3 = c1 + 1f, f1 = fadeIn - 1f;
 			float life = (1f + c3 * f1 * f1 * f1 + c1 * f1 * f1) * (1f - 0.3f * fo);
 
-			l.prepare(fonts, rowLimit);
+			l.prepare(fonts, rowLimit, fCase);
 
 			float fit = l.maxRowW > rowLimit * 1.35f ? rowLimit * 1.35f / l.maxRowW : 1f;
 			float s = WORLD_PER_PX * userScale * (sky ? 1f : 0.45f) * size * life * fit;
@@ -634,14 +747,14 @@ public class LyricsSkyMod extends Mod {
 				stateSet = true;
 			}
 
-			drawLine3D(l, t, start, span, alpha, s, yawC, elev, dist, eye, roll, stackY, rowH, curved, reveal, shadow);
+			drawLine3D(l, t, start, span, alpha, s, yawC, elev, dist, eye, roll, stackY, rowH, curved, reveal);
 		}
 
 		return stateSet;
 	}
 
 	private void drawLine3D(LyricLine l, double t, long start, double span, float alpha, float s, float yawC, float elev,
-			float dist, float eye, float roll, float stackY, float rowH, boolean curved, boolean reveal, boolean shadow) {
+			float dist, float eye, float roll, float stackY, float rowH, boolean curved, boolean reveal) {
 
 		int nW = l.words.length;
 		int curWord = WordAnim.currentWord(l, (t - start) / span);
@@ -674,8 +787,28 @@ public class LyricsSkyMod extends Mod {
 			float cx = -l.rowW[row] / 2f + l.bigX[k] + w.adv / 2f;
 			float cy = (row - (l.rows - 1) / 2f) * rowH + stackY;
 
+			// entrata della parola: pop, dissolvenza, salita o zoom
+			float sc;
+
+			switch (fAnim) {
+			case LookCatalog.ANIM_FADE:
+				sc = 1f;
+				break;
+			case LookCatalog.ANIM_RISE:
+				sc = 1f;
+				cy += (1f - anim.vis) * rowH * 0.6f;
+				break;
+			case LookCatalog.ANIM_ZOOM:
+				sc = 1.7f - 0.7f * anim.vis;
+				break;
+			default:
+				sc = 0.7f + 0.3f * anim.vis;
+				break;
+			}
+
 			float e = anim.emph * anim.emph * (3f - 2f * anim.emph);
-			float sc = (0.7f + 0.3f * anim.vis) * (1f + 0.32f * e);
+			sc *= 1f + fEmph * e;
+
 			float fl = WordAnim.clamp01((cx - w.adv / 2f + half) / l.maxRowW);
 			float fr = WordAnim.clamp01((cx + w.adv / 2f + half) / l.maxRowW);
 
@@ -698,7 +831,7 @@ public class LyricsSkyMod extends Mod {
 				qy = 0f;
 			}
 
-			drawWord(tess, wr, w, qx, qy, sc, cl, cr, a, shadow);
+			drawWord(tess, wr, w, qx, qy, sc, cl, cr, a);
 
 			if (curved) {
 				GlStateManager.popMatrix();
@@ -713,7 +846,7 @@ public class LyricsSkyMod extends Mod {
 	/** Scheda "NOW PLAYING / titolo / artista" con due filetti, attaccata allo sguardo. */
 	private void drawCard(SpotifyBridge.Snapshot s, double since, float vPitch, float eye) {
 
-		float a = (float) Math.min(1.0, since / 0.5) * (float) Math.min(1.0, (CARD_SECS - since) / 1.0);
+		float a = (float) Math.min(1.0, since / 0.5) * (float) Math.min(1.0, (CARD_SECS - since) / 1.0) * fOpacity;
 
 		if (a <= 0.01f) {
 			return;
@@ -753,213 +886,193 @@ public class LyricsSkyMod extends Mod {
 		tess.draw();
 		GlStateManager.enableTexture2D();
 
-		boolean shadow = shadowSetting.isToggled();
-
-		drawWord(tess, wr, wn, 0f, -42f, 0.34f, un, un, a * 0.75f, shadow);
+		drawWord(tess, wr, wn, 0f, -42f, 0.34f, un, un, a * 0.75f);
 
 		cl[0] = gs[0]; cl[1] = gs[1]; cl[2] = gs[2];
 		cr[0] = ge[0]; cr[1] = ge[1]; cr[2] = ge[2];
-		drawWord(tess, wr, wt, 0f, 2f, fitT, cl, cr, a, shadow);
+		drawWord(tess, wr, wt, 0f, 2f, fitT, cl, cr, a);
 
 		cl[0] = cr[0] = 1f; cl[1] = cr[1] = 1f; cl[2] = cr[2] = 1f;
-		drawWord(tess, wr, wa, 0f, 46f, 0.55f * fitA, cl, cr, a * 0.85f, shadow);
+		drawWord(tess, wr, wa, 0f, 46f, 0.55f * fitA, cl, cr, a * 0.85f);
 
 		GlStateManager.popMatrix();
 	}
 
-	// ------------------------------------------------------------------ rendering 2D (barra e sottotitoli)
+	// ------------------------------------------------------------------ HUD (NanoVG): barra e sottotitoli
+
+	private float sx(float v) {
+		return getX() + v * getScale();
+	}
+
+	private float sy(float v) {
+		return getY() + v * getScale();
+	}
+
+	private float hs(float v) {
+		return v * getScale();
+	}
 
 	@EventTarget
 	public void onRender2D(EventRender2D event) {
 
-		if (!fonts.isReady() || mc.gameSettings.hideGUI) {
-			return;
-		}
+		TranslateText hud = hud();
 
-		boolean screen = where() == TranslateText.LYRICS_WHERE_SCREEN;
-
-		if (!barSetting.isToggled() && !screen) {
+		if (hud == TranslateText.LYRICS_HUD_OFF || mc.gameSettings.hideGUI) {
+			// senza dimensioni l'HUD non si puo' afferrare nell'editor
+			setWidth(0);
+			setHeight(0);
 			return;
 		}
 
 		SpotifyBridge.Snapshot s = bridge.get();
-		List<LyricLine> ls = lyrics;
+		List<LyricLine> real = lyrics;
+		boolean live = s != null && !real.isEmpty() && !(hidePausedSetting.isToggled() && !s.playing);
 
-		if (s == null || ls.isEmpty()) {
+		// nell'editor dell'HUD mostriamo un esempio, cosi' si puo' posizionare anche senza musica
+		if (!live && !isEditing()) {
 			return;
 		}
 
-		long now = System.nanoTime();
-		double t = songTime(s, now);
-		int cur = advanceIndex(ls, t);
+		readSettings();
 
-		if (scaled == null || lastDW != mc.displayWidth || lastDH != mc.displayHeight || lastGui != mc.gameSettings.guiScale) {
-			scaled = new ScaledResolution(mc);
-			lastDW = mc.displayWidth;
-			lastDH = mc.displayHeight;
-			lastGui = mc.gameSettings.guiScale;
-		}
+		Entity view = mc.getRenderViewEntity() != null ? mc.getRenderViewEntity() : mc.thePlayer;
+		prepareColors(event.getPartialTicks(), view);
+		hudFont = NvgFonts.get(currentFontId(), customFontSetting.getText(), fontsDir());
 
-		if (screen && mc.theWorld != null) {
-			prepareColors(event.getPartialTicks(), mc.getRenderViewEntity() != null ? mc.getRenderViewEntity() : mc.thePlayer);
-			drawScreen(ls, t, cur);
-		}
+		if (!positioned) {
 
-		if (barSetting.isToggled()) {
-			drawBar(s, ls, t, cur, now);
-		}
-	}
+			positioned = true;
 
-	/** Sottotitoli: la riga corrente, centrata in basso. */
-	private void drawScreen(List<LyricLine> ls, double t, int cur) {
-
-		if (cur < 0) {
-			return;
-		}
-
-		LyricLine l = ls.get(cur);
-		long start = l.timeMs;
-		long span = WordAnim.spanOf(ls, cur);
-		double spanEnd = start + span;
-
-		if (t > spanEnd + 700.0) {
-			return;
-		}
-
-		float ts = 10f * scaleSetting.getValueFloat() / fonts.height(LyricFonts.BIG);
-		float sw = scaled.getScaledWidth(), sh = scaled.getScaledHeight();
-		float rowH = fonts.height(LyricFonts.BIG) * 1.12f;
-
-		l.prepare(fonts, sw * 0.7f / ts);
-
-		float alpha = WordAnim.clamp01((float) ((spanEnd + 700.0 - t) / 300.0));
-		boolean reveal = showSetting.getOption().getTranslate() == TranslateText.LYRICS_SHOW_WORD;
-		boolean shadow = shadowSetting.isToggled();
-		int curWord = WordAnim.currentWord(l, (t - start) / (double) span);
-		float half = l.maxRowW / 2f;
-		float centerY = sh - 86f;
-
-		GlStateManager.enableBlend();
-		GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
-		GlStateManager.enableTexture2D();
-
-		Tessellator tess = Tessellator.getInstance();
-		WorldRenderer wr = tess.getWorldRenderer();
-
-		for (int k = 0; k < l.words.length; k++) {
-
-			anim.compute(l, k, t, start, span, curWord, reveal);
-
-			if (anim.vis <= 0.01f) {
-				continue;
+			// posizione iniziale: in alto al centro (se l'utente non l'ha ancora spostato)
+			if (getX() == 100 && getY() == 100) {
+				ScaledResolution sr = new ScaledResolution(mc);
+				setX((int) ((sr.getScaledWidth() - BAR_W * getScale()) / 2f));
+				setY(6);
 			}
-
-			LyricFonts.Word w = l.bigWords[k];
-			int row = l.bigRow[k];
-			float cx = -l.rowW[row] / 2f + l.bigX[k] + w.adv / 2f;
-			float cy = (row - (l.rows - 1) / 2f) * rowH;
-
-			float e = anim.emph * anim.emph * (3f - 2f * anim.emph);
-			float sc = (0.7f + 0.3f * anim.vis) * (1f + 0.25f * e) * ts;
-
-			gradColor(cl, WordAnim.clamp01((cx - w.adv / 2f + half) / l.maxRowW), anim.mix, 0.28f * e);
-			gradColor(cr, WordAnim.clamp01((cx + w.adv / 2f + half) / l.maxRowW), anim.mix, 0.28f * e);
-
-			drawWord(tess, wr, w, sw / 2f + cx * ts, centerY + cy * ts, sc, cl, cr, alpha * anim.vis * (0.78f + 0.22f * anim.mix), shadow);
 		}
 
-		GlStateManager.color(1f, 1f, 1f, 1f);
+		final List<LyricLine> ls;
+		final double t;
+		final int cur;
+		final boolean playing;
+
+		if (live) {
+			long now = System.nanoTime();
+			ls = real;
+			t = songTime(s, now);
+			cur = advanceIndex(real, t);
+			playing = s.playing;
+		} else {
+			ls = demoLines;
+			t = System.currentTimeMillis() % 4800L;
+			cur = t >= 4000.0 ? 1 : 0;
+			playing = true;
+		}
+
+		NanoVGManager nvg = Glide.getInstance().getNanoVGManager();
+		nvg.setupAndDraw(() -> drawHud(ls, t, cur, playing, hud));
 	}
 
-	private void drawBar(SpotifyBridge.Snapshot s, List<LyricLine> ls, double t, int cur, long now) {
+	private void drawHud(List<LyricLine> ls, double t, int cur, boolean playing, TranslateText hud) {
+
+		boolean bar = hud == TranslateText.LYRICS_HUD_BAR || hud == TranslateText.LYRICS_HUD_BOTH;
+		boolean subs = hud == TranslateText.LYRICS_HUD_SUBS || hud == TranslateText.LYRICS_HUD_BOTH;
+		float w = subs ? SUB_W : BAR_W;
+		float y = 0f;
+
+		if (bar) {
+			drawBar(ls, t, cur, playing, (w - BAR_W) / 2f, 0f);
+			y = BAR_H + (subs ? 8f : 0f);
+		}
+
+		if (subs) {
+			y += drawSubtitles(ls, t, cur, y, w);
+		}
+
+		setWidth((int) w);
+		setHeight((int) Math.ceil(y));
+	}
+
+	private void drawBar(List<LyricLine> ls, double t, int cur, boolean playing, float bx, float by) {
+
+		NanoVGManager nvg = Glide.getInstance().getNanoVGManager();
+
+		drawBackground(bx, by, BAR_W, BAR_H, BAR_H / 2f * getScale());
 
 		int shown = Math.max(cur, 0);
 		LyricLine l = ls.get(shown);
-		l.ensureWords();
 		LyricLine nx = shown + 1 < ls.size() ? ls.get(shown + 1) : null;
+		String[] cw = l.cased(fCase);
+		String[] nw = nx == null ? null : nx.cased(fCase);
 
-		if (nx != null) {
-			nx.ensureWords();
+		boolean showTime = hudTimeSetting.isToggled(), showEq = hudEqSetting.isToggled();
+		float left = bx + (showTime ? 38f : 14f), right = bx + BAR_W - (showEq ? 30f : 12f);
+		float size = 9f;
+		float ty = by + (BAR_H - size) / 2f - 0.5f;
+
+		// tempo trascorso
+		if (showTime) {
+
+			int sec = (int) (t / 1000.0);
+
+			if (sec != timeSec) {
+				timeSec = sec;
+				timeStr = (sec / 60) + ":" + (sec % 60 < 10 ? "0" : "") + (sec % 60);
+			}
+
+			nvg.drawText(timeStr, sx(bx + 12f), sy(by + (BAR_H - 7.5f) / 2f - 0.5f), NvgFonts.color(1f, 1f, 1f, 0.75f * fOpacity), hs(7.5f), hudFont);
 		}
-
-		final float W = 270f, H = 17f, Y = 5f;
-		float x = (scaled.getScaledWidth() - W) / 2f;
-		int sf = scaled.getScaleFactor();
-		float dt = lastBarNano == 0L ? 0f : Math.min(0.1f, (now - lastBarNano) / 1.0E9f);
-		lastBarNano = now;
-
-		// sfondo a pillola e puntino
-		GlStateManager.enableBlend();
-		GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
-		GlStateManager.disableTexture2D();
-		fillRound(x, Y, W, H, H / 2f, 0.075f, 0.065f, 0.12f, 0.85f);
-		fillRound(x + 4f, Y + H / 2f - 3.5f, 7f, 7f, 3.5f, 0.65f, 0.55f, 0.98f, 1f);
-		GlStateManager.enableTexture2D();
-
-		// tempo trascorso, a sinistra della pillola
-		int sec = (int) (t / 1000.0);
-
-		if (sec != timeSec) {
-			timeSec = sec;
-			timeStr = (sec / 60) + ":" + (sec % 60 < 10 ? "0" : "") + (sec % 60);
-		}
-
-		mc.fontRendererObj.drawString(timeStr, x - 4f - mc.fontRendererObj.getStringWidth(timeStr), Y + 5f, 0xFFFFFFFF, true);
 
 		// riga corrente + successiva in una striscia che scorre
-		float sx = x + 16f, ex = x + W - 26f, stripW = ex - sx;
-		float ts = 8.5f / fonts.height(LyricFonts.SMALL);
-		float space = fonts.space(LyricFonts.SMALL) * ts;
-
-		int nc = Math.min(l.words.length, 40);
-		int nn = nx == null ? 0 : Math.min(nx.words.length, 24);
+		float space = Math.max(2f, nvg.getTextWidth(" ", size, hudFont));
+		int nc = Math.min(cw.length, 40);
+		int nn = nw == null ? 0 : Math.min(nw.length, 20);
 		float p = 0f;
 
 		for (int k = 0; k < nc; k++) {
-			LyricFonts.Word w = fonts.get(LyricFonts.SMALL, l.words[k]);
-			barWords[k] = w;
-			barX[k] = p;
-			p += w.adv * ts + space;
+			hudWords[k] = cw[k];
+			hudW[k] = nvg.getTextWidth(cw[k], size, hudFont);
+			hudX[k] = p;
+			p += hudW[k] + space;
 		}
 
 		p += 12f;
 
 		for (int k = 0; k < nn; k++) {
-			LyricFonts.Word w = fonts.get(LyricFonts.SMALL, nx.words[k]);
-			barWords[nc + k] = w;
-			barX[nc + k] = p;
-			p += w.adv * ts + space;
+			hudWords[nc + k] = nw[k];
+			hudW[nc + k] = nvg.getTextWidth(nw[k], size, hudFont);
+			hudX[nc + k] = p;
+			p += hudW[nc + k] + space;
 		}
 
 		int curWord = cur < 0 ? -1 : WordAnim.currentWord(l, (t - l.timeMs) / (double) WordAnim.spanOf(ls, shown));
+		float stripW = right - left;
 		float target = 0f;
 
 		if (curWord >= 0 && curWord < nc) {
-			float center = barX[curWord] + barWords[curWord].adv * ts / 2f;
+			float center = hudX[curWord] + hudW[curWord] / 2f;
 			target = Math.max(0f, Math.min(center - stripW / 2f, p - stripW));
 		}
 
+		long now = System.nanoTime();
+		float dt = lastBarNano == 0L ? 0f : Math.min(0.1f, (now - lastBarNano) / 1.0E9f);
+		lastBarNano = now;
 		barScroll += (target - barScroll) * (1f - (float) Math.exp(-10f * dt));
 
-		GL11.glEnable(GL11.GL_SCISSOR_TEST);
-		GL11.glScissor((int) (sx * sf), mc.displayHeight - (int) ((Y + H) * sf), (int) (stripW * sf), (int) (H * sf));
+		nvg.save();
+		nvg.scissor(sx(left), sy(by), hs(stripW), hs(BAR_H));
 
-		// pillola viola dietro la parola in corso
+		// pillola con il colore del gradiente dietro la parola in corso
 		if (curWord >= 0 && curWord < nc) {
-			GlStateManager.disableTexture2D();
-			fillRound(sx + barX[curWord] - barScroll - 3f, Y + 2.5f, barWords[curWord].adv * ts + 6f, H - 5f, (H - 5f) / 2f, 0.65f, 0.55f, 0.98f, 0.95f);
-			GlStateManager.enableTexture2D();
+			nvg.drawRoundedRect(sx(left + hudX[curWord] - barScroll - 3f), sy(by + 3f), hs(hudW[curWord] + 6f), hs(BAR_H - 6f),
+					hs((BAR_H - 6f) / 2f), NvgFonts.color((gs[0] + ge[0]) / 2f * 0.75f, (gs[1] + ge[1]) / 2f * 0.75f, (gs[2] + ge[2]) / 2f * 0.75f, 0.92f * fOpacity));
 		}
-
-		Tessellator tess = Tessellator.getInstance();
-		WorldRenderer wr = tess.getWorldRenderer();
 
 		for (int k = 0; k < nc + nn; k++) {
 
-			LyricFonts.Word w = barWords[k];
-			float wx = sx + barX[k] - barScroll;
+			float wx = left + hudX[k] - barScroll;
 
-			if (wx > ex + 4f || wx + w.adv * ts < sx - 4f) {
+			if (wx > right + 6f || wx + hudW[k] < left - 6f) {
 				continue;
 			}
 
@@ -976,51 +1089,139 @@ public class LyricsSkyMod extends Mod {
 				a = 0.9f;
 			}
 
-			float y0 = Y + H / 2f - w.h * ts / 2f;
-
-			GlStateManager.bindTexture(w.tex);
-			wr.begin(7, DefaultVertexFormats.POSITION_TEX_COLOR);
-			quad(wr, wx - LyricFonts.PAD * ts, y0, wx + (w.adv + LyricFonts.PAD) * ts, y0 + w.h * ts, c, c, c, c, c, c, a);
-			tess.draw();
+			nvg.drawText(hudWords[k], sx(wx), sy(ty), NvgFonts.color(c, c, c, a * fOpacity), hs(size), hudFont);
 		}
 
-		GL11.glDisable(GL11.GL_SCISSOR_TEST);
+		nvg.restore();
 
-		// barrette "equalizzatore" a destra
-		int bx = (int) (x + W - 20f);
-		int mid = (int) (Y + H / 2f);
-		double ms = now / 1000000.0;
+		// barrette "equalizzatore"
+		if (showEq) {
 
-		for (int i = 0; i < 4; i++) {
+			double ms = now / 1000000.0;
+			float mid = by + BAR_H / 2f;
 
-			float h = s.playing ? 3f + 6f * (float) Math.abs(Math.sin(ms / 180.0 + i * 1.7)) : 3f;
-			Gui.drawRect(bx + i * 4, mid - (int) (h / 2f), bx + i * 4 + 2, mid + (int) (h / 2f) + 1, 0xFFA78BFA);
+			for (int i = 0; i < 4; i++) {
+
+				float h = playing ? 3f + 7f * (float) Math.abs(Math.sin(ms / 180.0 + i * 1.7)) : 3f;
+				nvg.drawRoundedRect(sx(bx + BAR_W - 24f + i * 4f), sy(mid - h / 2f), hs(2.2f), hs(h), hs(1.1f),
+						NvgFonts.color((gs[0] + ge[0]) / 2f, (gs[1] + ge[1]) / 2f, (gs[2] + ge[2]) / 2f, 0.95f * fOpacity));
+			}
 		}
-
-		GlStateManager.color(1f, 1f, 1f, 1f);
 	}
 
-	/** Rettangolo con angoli arrotondati (richiede texture disattivate). */
-	private static void fillRound(float x, float y, float w, float h, float r, float cr, float cg, float cb, float ca) {
+	/** Sottotitoli a piu' righe. Ritorna l'altezza occupata (riservata anche quando non c'e' testo). */
+	private float drawSubtitles(List<LyricLine> ls, double t, int cur, float y0, float w) {
 
-		GlStateManager.color(cr, cg, cb, ca);
-		GL11.glBegin(GL11.GL_TRIANGLE_FAN);
-		GL11.glVertex2f(x + w / 2f, y + h / 2f);
+		NanoVGManager nvg = Glide.getInstance().getNanoVGManager();
+		float rowH = SUB_SIZE * 1.4f;
 
-		float[] cx = { x + r, x + w - r, x + w - r, x + r };
-		float[] cy = { y + r, y + r, y + h - r, y + h - r };
-		int[] startDeg = { 180, 270, 0, 90 };
+		if (cur < 0) {
+			return rowH * 2f + 4f;
+		}
 
-		for (int c = 0; c < 4; c++) {
+		LyricLine l = ls.get(cur);
+		long start = l.timeMs;
+		long span = WordAnim.spanOf(ls, cur);
+		double spanEnd = start + span;
+		float alpha = WordAnim.clamp01((float) ((spanEnd + 700.0 - t) / 300.0)) * fOpacity;
 
-			for (int j = 0; j <= 8; j++) {
-				double a = Math.toRadians(startDeg[c] + 90.0 * j / 8.0);
-				GL11.glVertex2f(cx[c] + (float) Math.cos(a) * r, cy[c] + (float) Math.sin(a) * r);
+		String[] words = l.cased(fCase);
+		int n = Math.min(words.length, 40);
+		float space = Math.max(2f, nvg.getTextWidth(" ", SUB_SIZE, hudFont));
+		float maxW = w - 24f;
+
+		// a capo
+		float x = 0f;
+		int row = 0;
+
+		for (int k = 0; k < n; k++) {
+
+			float ww = nvg.getTextWidth(words[k], SUB_SIZE, hudFont);
+
+			if (x > 0f && x + ww > maxW) {
+				hudRowW[row] = x - space;
+				row++;
+				x = 0f;
+			}
+
+			hudRow[k] = row;
+			hudX[k] = x;
+			hudW[k] = ww;
+			x += ww + space;
+		}
+
+		hudRowW[row] = Math.max(1f, x - space);
+		int rows = row + 1;
+		float blockH = Math.max(2, rows) * rowH + 4f;
+
+		if (alpha <= 0.01f) {
+			return blockH;
+		}
+
+		boolean reveal = showSetting.getOption().getTranslate() == TranslateText.LYRICS_SHOW_WORD;
+		int curWord = WordAnim.currentWord(l, (t - start) / (double) span);
+		float top = y0 + (blockH - rows * rowH) / 2f;
+
+		for (int k = 0; k < n; k++) {
+
+			anim.compute(l, k, t, start, span, curWord, reveal);
+
+			if (anim.vis <= 0.01f) {
+				continue;
+			}
+
+			float e = anim.emph * anim.emph * (3f - 2f * anim.emph);
+			float size = SUB_SIZE;
+			float yOff = 0f;
+
+			switch (fAnim) {
+			case LookCatalog.ANIM_RISE:
+				yOff = (1f - anim.vis) * rowH * 0.5f;
+				break;
+			case LookCatalog.ANIM_ZOOM:
+				size *= 1.5f - 0.5f * anim.vis;
+				break;
+			case LookCatalog.ANIM_POP:
+				size *= 0.75f + 0.25f * anim.vis;
+				break;
+			default:
+				break;
+			}
+
+			size *= 1f + fEmph * e * 0.8f;
+
+			float ww = hudW[k] * size / SUB_SIZE;
+			int r = hudRow[k];
+			float cx = w / 2f - hudRowW[r] / 2f + hudX[k] + hudW[k] / 2f;
+			float tx = cx - ww / 2f;
+			float ty = top + r * rowH + (rowH - size) / 2f + yOff;
+
+			gradColor(cl, WordAnim.clamp01((hudX[k] + hudW[k] / 2f) / hudRowW[r]), anim.mix, 0.28f * e);
+			float a = alpha * anim.vis * (0.78f + 0.22f * anim.mix);
+
+			if (fShadow) {
+				nvg.drawText(words[k], sx(tx + 0.8f), sy(ty + 0.8f), NvgFonts.color(0f, 0f, 0f, a * 0.5f), hs(size), hudFont);
+			}
+
+			if (fGlow) {
+				nvg.drawTextGlowing(words[k], sx(tx), sy(ty), NvgFonts.color(cl[0], cl[1], cl[2], a), hs(6f), hs(size), hudFont);
+			} else {
+				nvg.drawText(words[k], sx(tx), sy(ty), NvgFonts.color(cl[0], cl[1], cl[2], a), hs(size), hudFont);
 			}
 		}
 
-		double a0 = Math.toRadians(180.0);
-		GL11.glVertex2f(cx[0] + (float) Math.cos(a0) * r, cy[0] + (float) Math.sin(a0) * r);
-		GL11.glEnd();
+		return blockH;
+	}
+
+	/** Riga di stato per lo Studio: cosa sta suonando e se le lyrics sono pronte. */
+	public String statusText() {
+
+		SpotifyBridge.Snapshot s = bridge.get();
+
+		if (s == null) {
+			return "Waiting for Spotify (desktop app)";
+		}
+
+		return s.artist + " - " + s.title + (lyrics.isEmpty() ? "   |   no synced lyrics yet" : "   |   lyrics synced");
 	}
 }

@@ -31,6 +31,10 @@ public final class LyricLine {
 	public float maxRowW;
 	private int bigEpoch = -1;
 	private float bigLimit = -1f;
+	private int bigCase = -1;
+
+	private String[] cased;
+	private int casedMode = -1;
 
 	public LyricLine(long timeMs, String text) {
 		this.timeMs = timeMs;
@@ -67,12 +71,35 @@ public final class LyricLine {
 		endFrac = end;
 	}
 
-	/** Prepara parole e posizioni per il font grande, andando a capo oltre rowLimit pixel. Solo dal thread di rendering. */
-	public void prepare(LyricFonts fonts, float rowLimit) {
+	/** Le parole in maiuscolo/minuscolo (LookCatalog.CASE_*), calcolate una volta sola. */
+	public String[] cased(int mode) {
 
 		ensureWords();
 
-		if (bigEpoch == fonts.epoch && bigLimit == rowLimit) {
+		if (mode == LookCatalog.CASE_NORMAL) {
+			return words;
+		}
+
+		if (casedMode != mode) {
+
+			cased = new String[words.length];
+
+			for (int k = 0; k < words.length; k++) {
+				cased[k] = mode == LookCatalog.CASE_UPPER ? words[k].toUpperCase(java.util.Locale.ROOT) : words[k].toLowerCase(java.util.Locale.ROOT);
+			}
+
+			casedMode = mode;
+		}
+
+		return cased;
+	}
+
+	/** Prepara parole e posizioni per il font grande, andando a capo oltre rowLimit pixel. Solo dal thread di rendering. */
+	public void prepare(LyricFonts fonts, float rowLimit, int textCase) {
+
+		ensureWords();
+
+		if (bigEpoch == fonts.epoch && bigLimit == rowLimit && bigCase == textCase) {
 			return;
 		}
 
@@ -85,6 +112,7 @@ public final class LyricLine {
 			rowW = new float[n];
 		}
 
+		String[] shown = cased(textCase);
 		float space = fonts.space(LyricFonts.BIG);
 		float x = 0f;
 		int row = 0;
@@ -92,7 +120,7 @@ public final class LyricLine {
 
 		for (int k = 0; k < n; k++) {
 
-			LyricFonts.Word w = fonts.get(LyricFonts.BIG, words[k]);
+			LyricFonts.Word w = fonts.get(LyricFonts.BIG, shown[k]);
 
 			if (x > 0f && x + w.adv > rowLimit) {
 				rowW[row] = x - space;
@@ -112,5 +140,6 @@ public final class LyricLine {
 		rows = row + 1;
 		bigEpoch = fonts.epoch;
 		bigLimit = rowLimit;
+		bigCase = textCase;
 	}
 }
