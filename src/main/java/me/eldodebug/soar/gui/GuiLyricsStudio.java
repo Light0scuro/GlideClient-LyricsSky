@@ -13,6 +13,7 @@ import me.eldodebug.soar.management.color.ColorManager;
 import me.eldodebug.soar.management.color.palette.ColorPalette;
 import me.eldodebug.soar.management.color.palette.ColorType;
 import me.eldodebug.soar.management.mods.impl.LyricsSkyMod;
+import me.eldodebug.soar.management.mods.impl.lyricsky.ColorMath;
 import me.eldodebug.soar.management.mods.impl.lyricsky.LookCatalog;
 import me.eldodebug.soar.management.mods.impl.lyricsky.LyricLine;
 import me.eldodebug.soar.management.mods.impl.lyricsky.NvgFonts;
@@ -78,8 +79,14 @@ public class GuiLyricsStudio extends GuiScreen {
 	private final WordAnim anim = new WordAnim();
 	private final float[] gs = new float[3], ge = new float[3], un = new float[3], tmp = new float[3];
 
+	private final float[] rbt = new float[3];
+	private boolean rainbowMode;
+
 	private int tab;
 	private int sky = 1;
+
+	private String toast = "";
+	private long toastUntil;
 
 	public GuiLyricsStudio(LyricsSkyMod mod, GuiScreen parent) {
 
@@ -107,6 +114,8 @@ public class GuiLyricsStudio extends GuiScreen {
 		add(1, mod.opacitySetting);
 		add(1, mod.glowSetting);
 		add(1, mod.shadowSetting);
+		add(1, mod.shadowStrengthSetting);
+		add(1, mod.beatSetting);
 		add(1, mod.gradientStartSetting);
 		add(1, mod.gradientEndSetting);
 		add(1, mod.otherColorSetting);
@@ -117,6 +126,7 @@ public class GuiLyricsStudio extends GuiScreen {
 		add(2, mod.animationSetting);
 		add(2, mod.followSetting);
 		add(2, mod.curveSetting);
+		add(2, mod.layoutSetting);
 		add(2, mod.scaleSetting);
 		add(2, mod.distanceSetting);
 		add(2, mod.heightSetting);
@@ -124,6 +134,8 @@ public class GuiLyricsStudio extends GuiScreen {
 		add(2, mod.tiltSetting);
 		add(2, mod.fadeSetting);
 		add(2, mod.linesSetting);
+		add(2, mod.orbitSetting);
+		add(2, mod.visibilitySetting);
 
 		// scheda HUD
 		add(3, mod.hudSetting);
@@ -134,6 +146,7 @@ public class GuiLyricsStudio extends GuiScreen {
 
 		// scheda Source
 		add(4, mod.extraSourceSetting);
+		add(4, mod.anyPlayerSetting);
 		add(4, mod.offsetSetting);
 	}
 
@@ -213,6 +226,20 @@ public class GuiLyricsStudio extends GuiScreen {
 	}
 
 	private static final int COLS = 4;
+	private static final float BTN_W = 52f, BTN_H = 16f;
+
+	private float btnX(int i) {
+		return contentX() + contentW() - 10f - (3 - i) * (BTN_W + 4f) + 4f;
+	}
+
+	private float btnY() {
+		return wy() + 46f + 98f - BTN_H - 8f;
+	}
+
+	private void toast(String text) {
+		toast = text;
+		toastUntil = System.currentTimeMillis() + 2500L;
+	}
 
 	private float tileW() {
 		return (contentW() - (COLS - 1) * 6f) / COLS;
@@ -258,8 +285,15 @@ public class GuiLyricsStudio extends GuiScreen {
 		un[0] = o.getRed() / 255f; un[1] = o.getGreen() / 255f; un[2] = o.getBlue() / 255f;
 
 		String mode = mod.colorModeSetting.getOption().getTranslate().name();
+		rainbowMode = mode.endsWith("_RAINBOW");
 
-		if (mode.endsWith("_ONE")) {
+		if (mode.endsWith("_THEME")) {
+
+			AccentColor ac = Glide.getInstance().getColorManager().getCurrentColor();
+			Color c1 = ac.getColor1(), c2 = ac.getColor2();
+			gs[0] = c1.getRed() / 255f; gs[1] = c1.getGreen() / 255f; gs[2] = c1.getBlue() / 255f;
+			ge[0] = c2.getRed() / 255f; ge[1] = c2.getGreen() / 255f; ge[2] = c2.getBlue() / 255f;
+		} else if (mode.endsWith("_ONE")) {
 			System.arraycopy(gs, 0, ge, 0, 3);
 		} else if (mode.endsWith("_SKY")) {
 
@@ -434,8 +468,12 @@ public class GuiLyricsStudio extends GuiScreen {
 
 				float f = total > 0 ? Math.max(0f, Math.min(1f, (cursor + ww / 2f - (x + w / 2f - total / 2f)) / total)) : 0f;
 
+				if (rainbowMode) {
+					ColorMath.rainbow(f, (float) ((System.nanoTime() / 1.0E9) * 0.12 % 1.0), rbt);
+				}
+
 				for (int i = 0; i < 3; i++) {
-					float c = lerp(gs[i], ge[i], f);
+					float c = rainbowMode ? rbt[i] : lerp(gs[i], ge[i], f);
 					c = lerp(un[i], c, anim.mix);
 					tmp[i] = lerp(c, 1f, 0.28f * e);
 				}
@@ -445,11 +483,18 @@ public class GuiLyricsStudio extends GuiScreen {
 				float ty = baseY + (size - sz) / 2f + yOff;
 
 				if (mod.shadowSetting.isToggled()) {
-					nvg.drawText(words[k], tx + 1f, ty + 1f, NvgFonts.color(0f, 0f, 0f, a * 0.5f), sz, font);
+					nvg.drawText(words[k], tx + 1f, ty + 1f, NvgFonts.color(0f, 0f, 0f, a * Math.min(0.9f, 0.5f * mod.shadowStrengthSetting.getValueFloat())), sz, font);
 				}
 
-				if (mod.glowSetting.isToggled()) {
-					nvg.drawTextGlowing(words[k], tx, ty, NvgFonts.color(tmp[0], tmp[1], tmp[2], a), 7f, sz, font);
+				float glowAmt = mod.glowSetting.isToggled() ? 1f : 0f;
+				boolean beat = mod.beatSetting.isToggled();
+
+				if (beat) {
+					glowAmt = Math.max(glowAmt * 0.5f, e);
+				}
+
+				if (glowAmt > 0.05f) {
+					nvg.drawTextGlowing(words[k], tx, ty, NvgFonts.color(tmp[0], tmp[1], tmp[2], a), beat ? 2f + 7f * glowAmt : 7f, sz, font);
 				} else {
 					nvg.drawText(words[k], tx, ty, NvgFonts.color(tmp[0], tmp[1], tmp[2], a), sz, font);
 				}
@@ -459,6 +504,21 @@ public class GuiLyricsStudio extends GuiScreen {
 		}
 
 		nvg.restore();
+
+		// pulsanti: copia / incolla il look, azzera la scheda
+		String[] labels = { "Copy look", "Paste look", "Reset tab" };
+
+		for (int i = 0; i < 3; i++) {
+
+			float bx = btnX(i), by = btnY();
+			boolean hover = MouseUtils.isInside(mouseX, mouseY, bx, by, BTN_W, BTN_H);
+			nvg.drawRoundedRect(bx, by, BTN_W, BTN_H, 6, new Color(0, 0, 0, hover ? 140 : 95));
+			nvg.drawCenteredText(labels[i], bx + BTN_W / 2f, by + 4.5F, Color.WHITE, 8F, Fonts.MEDIUM);
+		}
+
+		if (System.currentTimeMillis() < toastUntil) {
+			nvg.drawText(toast, x + 12, y + 10, Color.WHITE, 9F, Fonts.MEDIUM);
+		}
 
 		// didascalia
 		LookCatalog.Look look = mod.currentLook();
@@ -628,6 +688,34 @@ public class GuiLyricsStudio extends GuiScreen {
 				if (MouseUtils.isInside(mouseX, mouseY, px + pw - 56 + i * 16 - 1, py + 7, 12, 12)) {
 					sky = i;
 				}
+			}
+
+			for (int i = 0; i < 3; i++) {
+
+				if (!MouseUtils.isInside(mouseX, mouseY, btnX(i), btnY(), BTN_W, BTN_H)) {
+					continue;
+				}
+
+				if (i == 0) {
+					setClipboardString(mod.exportLook());
+					toast("Look copied: paste it anywhere to share it");
+				} else if (i == 1) {
+					toast(mod.importLook(getClipboardString()) ? "Look applied" : "That is not a valid look code");
+				} else {
+
+					if (tab == 0) {
+						mod.selectLook(LookCatalog.find("lavender"));
+					} else {
+
+						for (Row r : rows.get(tab)) {
+							r.setting.reset();
+						}
+					}
+
+					toast("Tab reset");
+				}
+
+				return;
 			}
 
 			for (int i = 0; i < TABS.length; i++) {

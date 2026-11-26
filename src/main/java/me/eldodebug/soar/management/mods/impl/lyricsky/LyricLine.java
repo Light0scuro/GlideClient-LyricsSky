@@ -41,6 +41,39 @@ public final class LyricLine {
 		this.text = text;
 	}
 
+	/** Stima grezza delle sillabe: gruppi di vocali; per alfabeti senza vocali (es. cinese) circa un carattere ogni due. */
+	static int syllables(String word) {
+
+		int groups = 0;
+		int letters = 0;
+		boolean inVowel = false;
+
+		for (int i = 0; i < word.length(); i++) {
+
+			char c = Character.toLowerCase(word.charAt(i));
+
+			if (!Character.isLetter(c)) {
+				inVowel = false;
+				continue;
+			}
+
+			letters++;
+			boolean vowel = "aeiouy\u00e0\u00e8\u00e9\u00ec\u00f2\u00f9\u00e1\u00ed\u00f3\u00fa\u00e4\u00eb\u00ef\u00f6\u00fc\u00e2\u00ea\u00ee\u00f4\u00fb".indexOf(c) >= 0;
+
+			if (vowel && !inVowel) {
+				groups++;
+			}
+
+			inVowel = vowel;
+		}
+
+		if (groups == 0) {
+			return Math.max(1, (letters + 1) / 2);
+		}
+
+		return groups;
+	}
+
 	public void ensureWords() {
 
 		if (words != null) {
@@ -54,7 +87,8 @@ public final class LyricLine {
 		for (int i = 0; i < w.length; i++) {
 
 			char last = w[i].charAt(w[i].length() - 1);
-			weight[i] = w[i].length() + 1f + (",.;:!?".indexOf(last) >= 0 ? 2f : 0f);
+			// piu' sillabe = piu' tempo; la punteggiatura aggiunge una piccola pausa
+			weight[i] = 1f + syllables(w[i]) * 3f + w[i].length() * 0.4f + (",.;:!?".indexOf(last) >= 0 ? 2f : 0f);
 			total += weight[i];
 		}
 

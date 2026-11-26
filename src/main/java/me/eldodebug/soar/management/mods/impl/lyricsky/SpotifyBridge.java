@@ -19,7 +19,7 @@ import me.eldodebug.soar.logger.GlideLogger;
  * che danno anche la posizione esatta; se non disponibili ripiega sul titolo della finestra
  * di Spotify e stima la posizione con un orologio locale.
  */
-public final class SpotifyBridge {
+public class SpotifyBridge {
 
 	public static final class Snapshot {
 
@@ -38,7 +38,7 @@ public final class SpotifyBridge {
 	}
 
 	private static final String[] SCRIPT = {
-		"param([int]$ParentPid = 0)",
+		"param([int]$ParentPid = 0, [int]$Any = 0)",
 		"$ErrorActionPreference = 'SilentlyContinue'",
 		"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
 		"$TAB = [char]9",
@@ -57,7 +57,13 @@ public final class SpotifyBridge {
 		"  try {",
 		"    $done = $false",
 		"    if ($smtc -and $mgr) {",
-		"      $s = $mgr.GetSessions() | Where-Object { $_.SourceAppUserModelId -like '*Spotify*' } | Select-Object -First 1",
+		"      $s = $null",
+		"      if ($Any -eq 1) {",
+		"        foreach ($c in $mgr.GetSessions()) { if ($c.GetPlaybackInfo().PlaybackStatus.ToString() -eq 'Playing') { $s = $c; break } }",
+		"        if (-not $s) { $s = $mgr.GetCurrentSession() }",
+		"      } else {",
+		"        $s = $mgr.GetSessions() | Where-Object { $_.SourceAppUserModelId -like '*Spotify*' } | Select-Object -First 1",
+		"      }",
 		"      if ($s) {",
 		"        $p = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])",
 		"        $tl = $s.GetTimelineProperties()",
@@ -69,7 +75,7 @@ public final class SpotifyBridge {
 		"        if ($p.Title) { $out = ($status, [int64]$pos, [int64]$dur, $p.Artist, $p.Title) -join $TAB; $done = $true }",
 		"      }",
 		"    }",
-		"    if (-not $done) {",
+		"    if (-not $done -and $Any -ne 1) {",
 		"      $w = Get-Process -Name Spotify | Where-Object { $_.MainWindowTitle } | Select-Object -First 1",
 		"      if ($w) {",
 		"        $wt = $w.MainWindowTitle",
@@ -87,6 +93,8 @@ public final class SpotifyBridge {
 
 	private volatile Snapshot snapshot;
 	private volatile boolean running;
+	private volatile int gen;
+	private boolean any;
 	private Process process;
 
 	// stato usato solo dal thread lettore, per stimare la posizione quando SMTC non la fornisce
@@ -104,18 +112,33 @@ public final class SpotifyBridge {
 		return snapshot;
 	}
 
-	public synchronized void start() {
+	public void start() {
+		start(false);
+	}
 
-		if (running) {
+	/**
+	 * Avvia la lettura. Con anyPlayer legge qualsiasi lettore che usi i controlli multimediali di Windows
+	 * (Apple Music, YouTube Music nel browser, VLC...); altrimenti solo Spotify. Chiamarlo di nuovo con un valore
+	 * diverso riavvia la lettura; ogni avvio ha un numero di generazione, cosi' un thread vecchio che sta finendo
+	 * non puo' mai riprendere a leggere dopo un riavvio (niente processi duplicati).
+	 */
+	public synchronized void start(boolean anyPlayer) {
+
+		if (running && anyPlayer == any) {
 			return;
 		}
 
+		stopInternal();
+
+		any = anyPlayer;
 		running = true;
+
+		final int g = ++gen;
 
 		Thread t = new Thread(new Runnable() {
 			@Override
 			public void run() {
-				loop();
+				loop(g, anyPlayer);
 			}
 		}, "Glide-LyricsSky-Spotify");
 
@@ -124,29 +147,42 @@ public final class SpotifyBridge {
 	}
 
 	public synchronized void stop() {
+		stopInternal();
+	}
+
+	private void stopInternal() {
 
 		running = false;
+		gen++;
 		snapshot = null;
 		lastKey = null;
+		lastArtist = null;
+		lastTitle = null;
+		estPos = 0;
 
 		Process p = process;
+		process = null;
 
 		if (p != null) {
 			p.destroy();
 		}
 	}
 
-	private void loop() {
+	private boolean current(int g) {
+		return running && gen == g;
+	}
 
-		while (running) {
+	private void loop(int g, boolean anyPlayer) {
+
+		while (current(g)) {
 
 			try {
-				runOnce();
+				runOnce(g, anyPlayer);
 			} catch (Exception e) {
 				GlideLogger.info("[LyricsSky] Spotify bridge: " + e);
 			}
 
-			if (running) {
+			if (current(g)) {
 				try {
 					Thread.sleep(5000);
 				} catch (InterruptedException ignored) {
@@ -156,7 +192,14 @@ public final class SpotifyBridge {
 		}
 	}
 
-	private void runOnce() throws Exception {
+	/** Comando da eseguire. Separato per poterlo sostituire nei test. */
+	protected String[] command(File script, boolean anyPlayer) {
+
+		return new String[] { "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+				"-ExecutionPolicy", "Bypass", "-File", script.getAbsolutePath(), "-ParentPid", pid(), "-Any", anyPlayer ? "1" : "0" };
+	}
+
+	private void runOnce(int g, boolean anyPlayer) throws Exception {
 
 		File script = File.createTempFile("glide-spotify-", ".ps1");
 		script.deleteOnExit();
@@ -168,20 +211,29 @@ public final class SpotifyBridge {
 			}
 		}
 
-		ProcessBuilder pb = new ProcessBuilder("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive",
-				"-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", script.getAbsolutePath(),
-				"-ParentPid", pid());
+		ProcessBuilder pb = new ProcessBuilder(command(script, anyPlayer));
 		pb.redirectErrorStream(true);
 
 		Process p = pb.start();
-		process = p;
+
+		synchronized (this) {
+
+			// se nel frattempo e' stato chiesto uno stop o un riavvio, questo processo non serve piu'
+			if (!current(g)) {
+				p.destroy();
+				script.delete();
+				return;
+			}
+
+			process = p;
+		}
 
 		try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
 
 			String line;
 
-			while (running && (line = r.readLine()) != null) {
-				handle(line);
+			while (current(g) && (line = r.readLine()) != null) {
+				handle(line, g);
 			}
 		} finally {
 			p.destroy();
@@ -190,6 +242,14 @@ public final class SpotifyBridge {
 	}
 
 	private void handle(String line) {
+		handle(line, gen);
+	}
+
+	private void handle(String line, int g) {
+
+		if (!current(g)) {
+			return;
+		}
 
 		String[] f = line.split("\t", -1);
 

@@ -177,7 +177,12 @@ public enum TranslateText {
 	LYRICS_OPACITY("text.lyricssky.opacity"), LYRICS_GLOW("text.lyricssky.glow"), LYRICS_EMPHASIS("text.lyricssky.emphasis"), LYRICS_HIDE_PAUSED("text.lyricssky.hidepaused"),
 	LYRICS_HUD("text.lyricssky.hud"), LYRICS_HUD_BAR("text.lyricssky.hud.bar"), LYRICS_HUD_SUBS("text.lyricssky.hud.subs"), LYRICS_HUD_BOTH("text.lyricssky.hud.both"),
 	LYRICS_HUD_OFF("text.lyricssky.hud.off"), LYRICS_HUD_TIME("text.lyricssky.hud.time"), LYRICS_HUD_EQ("text.lyricssky.hud.eq"), LYRICS_WHERE_OFF("text.lyricssky.where.off"),
-	LYRICS_OPEN_STUDIO("text.lyricssky.openstudio");
+	LYRICS_OPEN_STUDIO("text.lyricssky.openstudio"),
+	LYRICS_SHADOW_STRENGTH("text.lyricssky.shadowstrength"), LYRICS_BEAT("text.lyricssky.beat"), LYRICS_COLOR_RAINBOW("text.lyricssky.colormode.rainbow"),
+	LYRICS_COLOR_THEME("text.lyricssky.colormode.theme"), LYRICS_VISIBILITY("text.lyricssky.visibility"), LYRICS_VIS_ALWAYS("text.lyricssky.visibility.always"),
+	LYRICS_VIS_DAY("text.lyricssky.visibility.day"), LYRICS_VIS_NIGHT("text.lyricssky.visibility.night"), LYRICS_ORBIT("text.lyricssky.orbit"),
+	LYRICS_LAYOUT("text.lyricssky.layout"), LYRICS_LAYOUT_LINE("text.lyricssky.layout.line"), LYRICS_LAYOUT_SCATTER("text.lyricssky.layout.scatter"),
+	LYRICS_ANY_PLAYER("text.lyricssky.anyplayer"), LYRICS_TOGGLE_KEY("text.lyricssky.togglekey"), LYRICS_HUD_CARD("text.lyricssky.hud.card");
 
 	private String key, text;
 

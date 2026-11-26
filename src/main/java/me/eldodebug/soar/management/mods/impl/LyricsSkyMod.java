@@ -9,17 +9,23 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.lwjgl.input.Keyboard;
+
 import me.eldodebug.soar.Glide;
 import me.eldodebug.soar.gui.GuiEditHUD;
 import me.eldodebug.soar.gui.GuiLyricsStudio;
+import me.eldodebug.soar.management.color.AccentColor;
 import me.eldodebug.soar.management.event.EventTarget;
+import me.eldodebug.soar.management.event.impl.EventKey;
 import me.eldodebug.soar.management.event.impl.EventRender2D;
 import me.eldodebug.soar.management.event.impl.EventRender3D;
 import me.eldodebug.soar.management.event.impl.EventTick;
 import me.eldodebug.soar.management.language.TranslateText;
 import me.eldodebug.soar.management.mods.HUDMod;
+import me.eldodebug.soar.management.mods.impl.lyricsky.ColorMath;
 import me.eldodebug.soar.management.mods.impl.lyricsky.FontCatalog;
 import me.eldodebug.soar.management.mods.impl.lyricsky.LookCatalog;
+import me.eldodebug.soar.management.mods.impl.lyricsky.LookCode;
 import me.eldodebug.soar.management.mods.impl.lyricsky.LyricFonts;
 import me.eldodebug.soar.management.mods.impl.lyricsky.LyricLine;
 import me.eldodebug.soar.management.mods.impl.lyricsky.LyricsProvider;
@@ -30,11 +36,13 @@ import me.eldodebug.soar.management.mods.impl.lyricsky.WordAnim;
 import me.eldodebug.soar.management.mods.settings.impl.BooleanSetting;
 import me.eldodebug.soar.management.mods.settings.impl.ColorSetting;
 import me.eldodebug.soar.management.mods.settings.impl.ComboSetting;
+import me.eldodebug.soar.management.mods.settings.impl.KeybindSetting;
 import me.eldodebug.soar.management.mods.settings.impl.NumberSetting;
 import me.eldodebug.soar.management.mods.settings.impl.TextSetting;
 import me.eldodebug.soar.management.mods.settings.impl.combo.Option;
 import me.eldodebug.soar.management.nanovg.NanoVGManager;
 import me.eldodebug.soar.management.nanovg.font.Font;
+import me.eldodebug.soar.management.nanovg.font.Fonts;
 import me.eldodebug.soar.management.notification.NotificationType;
 import me.eldodebug.soar.utils.ColorUtils;
 import net.minecraft.client.gui.ScaledResolution;
@@ -137,7 +145,8 @@ public class LyricsSkyMod extends HUDMod {
 	public TextSetting customFontSetting = new TextSetting(TranslateText.LYRICS_CUSTOM_FONT, this, "");
 
 	public ComboSetting colorModeSetting = new ComboSetting(TranslateText.LYRICS_COLOR_MODE, this, TranslateText.LYRICS_COLOR_GRADIENT,
-			opts(TranslateText.LYRICS_COLOR_GRADIENT, TranslateText.LYRICS_COLOR_ONE, TranslateText.LYRICS_COLOR_SKY));
+			opts(TranslateText.LYRICS_COLOR_GRADIENT, TranslateText.LYRICS_COLOR_ONE, TranslateText.LYRICS_COLOR_SKY,
+					TranslateText.LYRICS_COLOR_RAINBOW, TranslateText.LYRICS_COLOR_THEME));
 	public ColorSetting gradientStartSetting = new ColorSetting(TranslateText.LYRICS_GRADIENT_START, this, new Color(255, 255, 255), false);
 	public ColorSetting gradientEndSetting = new ColorSetting(TranslateText.LYRICS_GRADIENT_END, this, new Color(196, 181, 253), false);
 	public ColorSetting otherColorSetting = new ColorSetting(TranslateText.OTHER_LINES_COLOR, this, new Color(190, 190, 205), false);
@@ -146,6 +155,8 @@ public class LyricsSkyMod extends HUDMod {
 	public NumberSetting emphasisSetting = new NumberSetting(TranslateText.LYRICS_EMPHASIS, this, 32, 0, 80, true);
 	public BooleanSetting glowSetting = new BooleanSetting(TranslateText.LYRICS_GLOW, this, false);
 	public BooleanSetting shadowSetting = new BooleanSetting(TranslateText.SHADOW, this, true);
+	public NumberSetting shadowStrengthSetting = new NumberSetting(TranslateText.LYRICS_SHADOW_STRENGTH, this, 1.0, 0.2, 2.0, false);
+	public BooleanSetting beatSetting = new BooleanSetting(TranslateText.LYRICS_BEAT, this, false);
 
 	// ---- geometria nel mondo
 	public NumberSetting scaleSetting = new NumberSetting(TranslateText.SCALE, this, 1.4, 0.3, 4.0, false);
@@ -156,11 +167,16 @@ public class LyricsSkyMod extends HUDMod {
 	public NumberSetting fadeSetting = new NumberSetting(TranslateText.LYRICS_FADE_TIME, this, 1.8, 0.5, 5.0, false);
 	public NumberSetting linesSetting = new NumberSetting(TranslateText.LINES_SHOWN, this, 3, 1, 6, true);
 	public BooleanSetting curveSetting = new BooleanSetting(TranslateText.LYRICS_CURVE, this, true);
+	public ComboSetting layoutSetting = new ComboSetting(TranslateText.LYRICS_LAYOUT, this, TranslateText.LYRICS_LAYOUT_LINE,
+			opts(TranslateText.LYRICS_LAYOUT_LINE, TranslateText.LYRICS_LAYOUT_SCATTER));
+	public NumberSetting orbitSetting = new NumberSetting(TranslateText.LYRICS_ORBIT, this, 0, 0, 20, false);
+	public ComboSetting visibilitySetting = new ComboSetting(TranslateText.LYRICS_VISIBILITY, this, TranslateText.LYRICS_VIS_ALWAYS,
+			opts(TranslateText.LYRICS_VIS_ALWAYS, TranslateText.LYRICS_VIS_DAY, TranslateText.LYRICS_VIS_NIGHT));
 	public BooleanSetting titleCardSetting = new BooleanSetting(TranslateText.LYRICS_TITLE_CARD, this, true);
 
 	// ---- HUD
 	public ComboSetting hudSetting = new ComboSetting(TranslateText.LYRICS_HUD, this, TranslateText.LYRICS_HUD_BAR,
-			opts(TranslateText.LYRICS_HUD_BAR, TranslateText.LYRICS_HUD_SUBS, TranslateText.LYRICS_HUD_BOTH, TranslateText.LYRICS_HUD_OFF));
+			opts(TranslateText.LYRICS_HUD_BAR, TranslateText.LYRICS_HUD_SUBS, TranslateText.LYRICS_HUD_BOTH, TranslateText.LYRICS_HUD_CARD, TranslateText.LYRICS_HUD_OFF));
 	public BooleanSetting hudTimeSetting = new BooleanSetting(TranslateText.LYRICS_HUD_TIME, this, true);
 	public BooleanSetting hudEqSetting = new BooleanSetting(TranslateText.LYRICS_HUD_EQ, this, true);
 
@@ -168,6 +184,8 @@ public class LyricsSkyMod extends HUDMod {
 	public NumberSetting offsetSetting = new NumberSetting(TranslateText.TIMING_OFFSET, this, 0, -3000, 3000, true);
 	public BooleanSetting extraSourceSetting = new BooleanSetting(TranslateText.LYRICS_EXTRA_SOURCE, this, true);
 	public BooleanSetting hidePausedSetting = new BooleanSetting(TranslateText.LYRICS_HIDE_PAUSED, this, false);
+	public BooleanSetting anyPlayerSetting = new BooleanSetting(TranslateText.LYRICS_ANY_PLAYER, this, false);
+	public KeybindSetting toggleKeySetting = new KeybindSetting(TranslateText.LYRICS_TOGGLE_KEY, this, Keyboard.KEY_NONE);
 
 	/** "Pulsante": quando viene acceso apre il Lyrics Studio e si rispegne da solo. */
 	public BooleanSetting openStudioSetting = new BooleanSetting(TranslateText.LYRICS_OPEN_STUDIO, this, false);
@@ -190,7 +208,9 @@ public class LyricsSkyMod extends HUDMod {
 	// impostazioni lette una volta per frame
 	private int fCase, fAnim;
 	private float fEmph, fOpacity;
-	private boolean fGlow, fShadow;
+	private boolean fGlow, fShadow, fBeat, fRainbow;
+	private float fPulse, fShadowStrength, fScatterYaw, fTilt, rainbowPhase, orbitDeg;
+	private boolean hidden, bridgeAny;
 
 	// posizioni delle righe nel cielo, riusate (nessuna allocazione per frame)
 	private static final class Placement {
@@ -206,10 +226,17 @@ public class LyricsSkyMod extends HUDMod {
 	private long lastFrameNano;
 
 	private final float[] gs = new float[3], ge = new float[3], un = new float[3], cl = new float[3], cr = new float[3];
-	private final float[] pos = new float[4];
+	private final float[] pos = new float[4], rb = new float[3];
 
 	// HUD
 	private Font hudFont;
+	private String hudTitle = "", hudArtist = "";
+	private long hudDur;
+	private Font cardFont;
+	private String cardTitleSrc = "", cardTitleOut = "", cardArtistSrc = "", cardArtistOut = "";
+	private int cardPosSec = -1;
+	private String cardPosStr = "0:00", cardDurStr = "0:00";
+	private long cardDurFor = -1L;
 	private boolean positioned;
 	private String timeStr = "0:00";
 	private int timeSec = -1;
@@ -251,7 +278,8 @@ public class LyricsSkyMod extends HUDMod {
 		currentKey = "";
 		skyInit = false;
 		lastLook = null;
-		bridge.start();
+		bridgeAny = anyPlayerSetting.isToggled();
+		bridge.start(bridgeAny);
 	}
 
 	@Override
@@ -319,6 +347,45 @@ public class LyricsSkyMod extends HUDMod {
 		animationSetting.setOption(optionFor(animationSetting, "LYRICS_ANIM_", ANIM_NAMES[look.anim]));
 	}
 
+	private static void setColor(ColorSetting cs, int rgb) {
+		setColor(cs, new float[] { ((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f });
+	}
+
+	/** Codice di testo del look attuale, da condividere con un amico. */
+	public String exportLook() {
+
+		String font = currentFontId();
+
+		// il font personale e' un file sul tuo PC: non si puo' condividere
+		if (font.equals("custom")) {
+			font = "semibold";
+		}
+
+		return LookCode.encode(font, gradientStartSetting.getColor().getRGB(), gradientEndSetting.getColor().getRGB(), caseMode(), animMode(), glowSetting.isToggled());
+	}
+
+	/** Applica un codice look. Ritorna false, senza cambiare nulla, se il codice non e' valido. */
+	public boolean importLook(String code) {
+
+		LookCode.Data d = LookCode.decode(code);
+
+		if (d == null) {
+			return false;
+		}
+
+		fontSetting.setOption(optionFor(fontSetting, "LYRICS_FONT_", d.font));
+		setColor(gradientStartSetting, d.a);
+		setColor(gradientEndSetting, d.b);
+		caseSetting.setOption(optionFor(caseSetting, "LYRICS_CASE_", CASE_NAMES[d.textCase]));
+		animationSetting.setOption(optionFor(animationSetting, "LYRICS_ANIM_", ANIM_NAMES[d.anim]));
+		glowSetting.setToggled(d.glow);
+
+		// il look importato non e' uno dei preset: lo segniamo come "Custom"
+		lookSetting.setOption(optionFor(lookSetting, "LYRICS_LOOK_", "custom"));
+		lastLook = lookSetting.getOption();
+		return true;
+	}
+
 	/** Sceglie un preset (usato dallo Studio): lo registra e ne applica i valori. */
 	public void selectLook(LookCatalog.Look look) {
 
@@ -342,6 +409,13 @@ public class LyricsSkyMod extends HUDMod {
 	public void onTick(EventTick event) {
 
 		updateFont();
+
+		// cambio di lettore (Spotify / qualsiasi): la lettura viene riavviata in modo sicuro
+		if (anyPlayerSetting.isToggled() != bridgeAny) {
+			bridgeAny = anyPlayerSetting.isToggled();
+			bridge.start(bridgeAny);
+			currentKey = "";
+		}
 
 		// preset scelto dal menu: copia i suoi valori nelle impostazioni (restano poi modificabili)
 		Option look = lookSetting.getOption();
@@ -401,6 +475,18 @@ public class LyricsSkyMod extends HUDMod {
 		});
 	}
 
+	@EventTarget
+	public void onKey(EventKey event) {
+
+		int key = toggleKeySetting.getKeyCode();
+
+		// il tasto mostra/nasconde le lyrics senza spegnere il modulo (solo in gioco, non nei menu)
+		if (key != Keyboard.KEY_NONE && event.getKeyCode() == key && mc.currentScreen == null) {
+			hidden = !hidden;
+			Glide.getInstance().getNotificationManager().post(getName(), hidden ? "Lyrics hidden" : "Lyrics shown", NotificationType.INFO);
+		}
+	}
+
 	private void updateFont() {
 
 		String id = currentFontId();
@@ -436,6 +522,10 @@ public class LyricsSkyMod extends HUDMod {
 		fOpacity = opacitySetting.getValueFloat();
 		fGlow = glowSetting.isToggled();
 		fShadow = shadowSetting.isToggled();
+		fBeat = beatSetting.isToggled();
+		fShadowStrength = shadowStrengthSetting.getValueFloat();
+		fRainbow = colorModeSetting.getOption().getTranslate() == TranslateText.LYRICS_COLOR_RAINBOW;
+		rainbowPhase = (float) ((System.nanoTime() / 1.0E9) * 0.12 % 1.0);
 	}
 
 	private double songTime(SpotifyBridge.Snapshot s, long now) {
@@ -511,6 +601,12 @@ public class LyricsSkyMod extends HUDMod {
 			for (int i = 0; i < 3; i++) {
 				ge[i] = lerp(gs[i], 1f, 0.3f);
 			}
+		} else if (mode == TranslateText.LYRICS_COLOR_THEME) {
+
+			// i due colori dell'accento scelto nelle impostazioni di Glide
+			AccentColor accent = Glide.getInstance().getColorManager().getCurrentColor();
+			load(gs, accent.getColor1());
+			load(ge, accent.getColor2());
 		}
 
 		load(un, otherColorSetting.getColor());
@@ -519,8 +615,12 @@ public class LyricsSkyMod extends HUDMod {
 	/** Colore di una parola in un punto del gradiente (f = 0..1 lungo la riga). */
 	private void gradColor(float[] dst, float f, float mix, float white) {
 
+		if (fRainbow) {
+			ColorMath.rainbow(f, rainbowPhase, rb);
+		}
+
 		for (int i = 0; i < 3; i++) {
-			float c = lerp(gs[i], ge[i], f);
+			float c = fRainbow ? rb[i] : lerp(gs[i], ge[i], f);
 			c = lerp(un[i], c, mix);
 			dst[i] = lerp(c, 1f, white);
 		}
@@ -557,14 +657,23 @@ public class LyricsSkyMod extends HUDMod {
 		GlStateManager.bindTexture(w.tex);
 		wr.begin(7, DefaultVertexFormats.POSITION_TEX_COLOR);
 
-		if (fGlow) {
+		float glow = fGlow ? 1f : 0f;
+
+		if (fBeat) {
+			// con "glow with the beat" l'alone pulsa su ogni parola cantata
+			glow = Math.max(glow * 0.5f, fPulse);
+		}
+
+		if (glow > 0.02f) {
 			// alone: una copia piu' grande e molto trasparente nel colore del testo
-			quad(wr, cx - hw * 1.2f, cy - hh * 1.2f, cx + hw * 1.2f, cy + hh * 1.2f, left[0], left[1], left[2], right[0], right[1], right[2], a * 0.3f);
+			float k = fBeat ? 1.12f + 0.2f * glow : 1.2f;
+			float ga = fBeat ? a * 0.34f * glow : a * 0.3f;
+			quad(wr, cx - hw * k, cy - hh * k, cx + hw * k, cy + hh * k, left[0], left[1], left[2], right[0], right[1], right[2], ga);
 		}
 
 		if (fShadow) {
 			float off = w.h * 0.045f * sc;
-			quad(wr, cx - hw + off, cy - hh + off * 1.3f, cx + hw + off, cy + hh + off * 1.3f, 0f, 0f, 0f, 0f, 0f, 0f, a * 0.5f);
+			quad(wr, cx - hw + off, cy - hh + off * 1.3f, cx + hw + off, cy + hh + off * 1.3f, 0f, 0f, 0f, 0f, 0f, 0f, a * Math.min(0.9f, 0.5f * fShadowStrength));
 		}
 
 		quad(wr, cx - hw, cy - hh, cx + hw, cy + hh, left[0], left[1], left[2], right[0], right[1], right[2], a);
@@ -602,7 +711,14 @@ public class LyricsSkyMod extends HUDMod {
 		TranslateText where = where();
 
 		if (s == null || mc.theWorld == null || view == null || mc.gameSettings.hideGUI || !fonts.isReady()
-				|| where == TranslateText.LYRICS_WHERE_OFF || (hidePausedSetting.isToggled() && !s.playing)) {
+				|| where == TranslateText.LYRICS_WHERE_OFF || hidden || (hidePausedSetting.isToggled() && !s.playing)) {
+			return;
+		}
+
+		// visibilita' per ora del giorno
+		TranslateText vis = visibilitySetting.getOption().getTranslate();
+
+		if (vis != TranslateText.LYRICS_VIS_ALWAYS && mc.theWorld.isDaytime() != (vis == TranslateText.LYRICS_VIS_DAY)) {
 			return;
 		}
 
@@ -615,6 +731,13 @@ public class LyricsSkyMod extends HUDMod {
 		float vPitch = view.prevRotationPitch + (view.rotationPitch - view.prevRotationPitch) * pt;
 		float dt = lastFrameNano == 0L ? 0f : Math.min(0.1f, (now - lastFrameNano) / 1.0E9f);
 		lastFrameNano = now;
+
+		// orbita lenta: le scritte girano attorno a te
+		orbitDeg += dt * orbitSetting.getValueFloat();
+
+		if (orbitDeg >= 360f) {
+			orbitDeg -= 360f;
+		}
 
 		// l'angolo "morbido" con cui le scritte seguono lo sguardo
 		if (!skyInit) {
@@ -676,7 +799,10 @@ public class LyricsSkyMod extends HUDMod {
 		float fadeMs = fadeSetting.getValueFloat() * 1000f;
 
 		boolean reveal = showSetting.getOption().getTranslate() == TranslateText.LYRICS_SHOW_WORD;
-		boolean curved = sky && curveSetting.isToggled();
+		boolean scatter = sky && layoutSetting.getOption().getTranslate() == TranslateText.LYRICS_LAYOUT_SCATTER;
+		boolean curved = sky && !scatter && curveSetting.isToggled();
+		fScatterYaw = Math.max(12f, spreadSetting.getValueFloat() * 0.6f);
+		fTilt = tiltSetting.getValueFloat();
 		boolean follow = followSetting.isToggled();
 		float userScale = scaleSetting.getValueFloat();
 		float rowLimit = sky ? ROW_LIMIT_SKY : ROW_LIMIT_FLOAT;
@@ -705,7 +831,7 @@ public class LyricsSkyMod extends HUDMod {
 					spawn(p, i);
 				}
 
-				yawC = follow ? skyYaw + p.yawRel : p.yawAbs;
+				yawC = (follow ? skyYaw + p.yawRel : p.yawAbs) + orbitDeg;
 				elev = p.elev;
 				dist = p.dist;
 				roll = p.roll;
@@ -747,14 +873,14 @@ public class LyricsSkyMod extends HUDMod {
 				stateSet = true;
 			}
 
-			drawLine3D(l, t, start, span, alpha, s, yawC, elev, dist, eye, roll, stackY, rowH, curved, reveal);
+			drawLine3D(l, i, t, start, span, alpha, s, yawC, elev, dist, eye, roll, stackY, rowH, curved, scatter, reveal);
 		}
 
 		return stateSet;
 	}
 
-	private void drawLine3D(LyricLine l, double t, long start, double span, float alpha, float s, float yawC, float elev,
-			float dist, float eye, float roll, float stackY, float rowH, boolean curved, boolean reveal) {
+	private void drawLine3D(LyricLine l, int lineIdx, double t, long start, double span, float alpha, float s, float yawC, float elev,
+			float dist, float eye, float roll, float stackY, float rowH, boolean curved, boolean scatter, boolean reveal) {
 
 		int nW = l.words.length;
 		int curWord = WordAnim.currentWord(l, (t - start) / span);
@@ -764,7 +890,7 @@ public class LyricsSkyMod extends HUDMod {
 		Tessellator tess = Tessellator.getInstance();
 		WorldRenderer wr = tess.getWorldRenderer();
 
-		if (!curved) {
+		if (!curved && !scatter) {
 			SkyMath.flat(pos, yawC, elev, dist, eye);
 			GlStateManager.pushMatrix();
 			GlStateManager.translate(pos[0], pos[1], pos[2]);
@@ -808,6 +934,7 @@ public class LyricsSkyMod extends HUDMod {
 
 			float e = anim.emph * anim.emph * (3f - 2f * anim.emph);
 			sc *= 1f + fEmph * e;
+			fPulse = e;
 
 			float fl = WordAnim.clamp01((cx - w.adv / 2f + half) / l.maxRowW);
 			float fr = WordAnim.clamp01((cx + w.adv / 2f + half) / l.maxRowW);
@@ -817,6 +944,26 @@ public class LyricsSkyMod extends HUDMod {
 
 			float a = alpha * anim.vis * (0.78f + 0.22f * anim.mix);
 			float qx = cx, qy = cy;
+
+			if (scatter) {
+
+				// ogni parola ha il suo punto nel cielo, sempre lo stesso per quella riga
+				float yawK = yawC + (SkyMath.scatter(lineIdx, k, 0) - 0.5f) * 2f * fScatterYaw;
+				float elevK = elev + (SkyMath.scatter(lineIdx, k, 1) - 0.5f) * 2f * 12f;
+				float rollK = (SkyMath.scatter(lineIdx, k, 2) - 0.5f) * 2f * Math.max(fTilt, 6f);
+				float sk = s * (0.8f + 0.5f * SkyMath.scatter(lineIdx, k, 3));
+
+				SkyMath.flat(pos, yawK, elevK, dist, eye);
+				GlStateManager.pushMatrix();
+				GlStateManager.translate(pos[0], pos[1], pos[2]);
+				GlStateManager.rotate(-yawK, 0f, 1f, 0f);
+				GlStateManager.rotate(-elevK, 1f, 0f, 0f);
+				GlStateManager.rotate(rollK, 0f, 0f, 1f);
+				GlStateManager.scale(-sk, -sk, sk);
+				drawWord(tess, wr, w, 0f, 0f, sc, cl, cr, a);
+				GlStateManager.popMatrix();
+				continue;
+			}
 
 			if (curved) {
 				// ogni parola sta sulla cupola, di fronte al centro: la riga appare curva
@@ -838,7 +985,7 @@ public class LyricsSkyMod extends HUDMod {
 			}
 		}
 
-		if (!curved) {
+		if (!curved && !scatter) {
 			GlStateManager.popMatrix();
 		}
 	}
@@ -846,6 +993,7 @@ public class LyricsSkyMod extends HUDMod {
 	/** Scheda "NOW PLAYING / titolo / artista" con due filetti, attaccata allo sguardo. */
 	private void drawCard(SpotifyBridge.Snapshot s, double since, float vPitch, float eye) {
 
+		fPulse = 0f;
 		float a = (float) Math.min(1.0, since / 0.5) * (float) Math.min(1.0, (CARD_SECS - since) / 1.0) * fOpacity;
 
 		if (a <= 0.01f) {
@@ -924,12 +1072,14 @@ public class LyricsSkyMod extends HUDMod {
 			return;
 		}
 
+		boolean cardStyle = hud == TranslateText.LYRICS_HUD_CARD;
 		SpotifyBridge.Snapshot s = bridge.get();
 		List<LyricLine> real = lyrics;
-		boolean live = s != null && !real.isEmpty() && !(hidePausedSetting.isToggled() && !s.playing);
+		// la scheda "Now Playing" non ha bisogno delle lyrics, le altre si'
+		boolean live = s != null && (cardStyle || !real.isEmpty()) && !(hidePausedSetting.isToggled() && !s.playing);
 
 		// nell'editor dell'HUD mostriamo un esempio, cosi' si puo' posizionare anche senza musica
-		if (!live && !isEditing()) {
+		if (!isEditing() && (hidden || !live)) {
 			return;
 		}
 
@@ -960,9 +1110,15 @@ public class LyricsSkyMod extends HUDMod {
 			long now = System.nanoTime();
 			ls = real;
 			t = songTime(s, now);
-			cur = advanceIndex(real, t);
+			cur = real.isEmpty() ? -1 : advanceIndex(real, t);
 			playing = s.playing;
+			hudTitle = s.title;
+			hudArtist = s.artist;
+			hudDur = s.durationMs;
 		} else {
+			hudTitle = "Song title";
+			hudArtist = "Artist";
+			hudDur = 200000L;
 			ls = demoLines;
 			t = System.currentTimeMillis() % 4800L;
 			cur = t >= 4000.0 ? 1 : 0;
@@ -974,6 +1130,11 @@ public class LyricsSkyMod extends HUDMod {
 	}
 
 	private void drawHud(List<LyricLine> ls, double t, int cur, boolean playing, TranslateText hud) {
+
+		if (hud == TranslateText.LYRICS_HUD_CARD) {
+			drawNowPlaying(t);
+			return;
+		}
 
 		boolean bar = hud == TranslateText.LYRICS_HUD_BAR || hud == TranslateText.LYRICS_HUD_BOTH;
 		boolean subs = hud == TranslateText.LYRICS_HUD_SUBS || hud == TranslateText.LYRICS_HUD_BOTH;
@@ -991,6 +1152,81 @@ public class LyricsSkyMod extends HUDMod {
 
 		setWidth((int) w);
 		setHeight((int) Math.ceil(y));
+	}
+
+	/** Scheda "Now Playing": titolo, artista e barra di avanzamento con i colori del gradiente. */
+	private void drawNowPlaying(double t) {
+
+		NanoVGManager nvg = Glide.getInstance().getNanoVGManager();
+		float w = 220f, h = 54f, maxW = w - 24f, barW = w - 24f;
+
+		drawBackground(0f, 0f, w, h, 9f * getScale());
+
+		// i testi lunghi vengono accorciati con "..." una volta sola (non a ogni frame)
+		if (cardFont != hudFont || !hudTitle.equals(cardTitleSrc)) {
+			cardTitleSrc = hudTitle;
+			cardTitleOut = ellipsize(nvg, hudTitle, 10.5f, maxW, hudFont);
+		}
+
+		if (cardFont != hudFont || !hudArtist.equals(cardArtistSrc)) {
+			cardArtistSrc = hudArtist;
+			cardArtistOut = ellipsize(nvg, hudArtist, 8.5f, maxW, Fonts.REGULAR);
+		}
+
+		cardFont = hudFont;
+
+		nvg.drawText(cardTitleOut, sx(12f), sy(8f), NvgFonts.color(1f, 1f, 1f, fOpacity), hs(10.5f), hudFont);
+		nvg.drawText(cardArtistOut, sx(12f), sy(22.5f), NvgFonts.color(0.75f, 0.75f, 0.82f, fOpacity), hs(8.5f), Fonts.REGULAR);
+
+		// barra di avanzamento
+		float frac = hudDur > 0 ? WordAnim.clamp01((float) (t / hudDur)) : 0f;
+		nvg.drawRoundedRect(sx(12f), sy(38f), hs(barW), hs(3f), hs(1.5f), NvgFonts.color(1f, 1f, 1f, 0.18f * fOpacity));
+
+		if (frac > 0.004f) {
+			nvg.drawGradientRoundedRect(sx(12f), sy(38f), hs(Math.max(3f, barW * frac)), hs(3f), hs(1.5f),
+					NvgFonts.color(gs[0], gs[1], gs[2], fOpacity), NvgFonts.color(ge[0], ge[1], ge[2], fOpacity));
+		}
+
+		// tempi, aggiornati solo quando cambiano
+		int sec = (int) (t / 1000.0);
+
+		if (sec != cardPosSec) {
+			cardPosSec = sec;
+			cardPosStr = mmss((long) t);
+		}
+
+		if (hudDur != cardDurFor) {
+			cardDurFor = hudDur;
+			cardDurStr = mmss(hudDur);
+		}
+
+		Color dim = NvgFonts.color(0.7f, 0.7f, 0.78f, fOpacity);
+		nvg.drawText(cardPosStr, sx(12f), sy(43f), dim, hs(7f), Fonts.REGULAR);
+		nvg.drawText(cardDurStr, sx(12f + barW - nvg.getTextWidth(cardDurStr, 7f, Fonts.REGULAR)), sy(43f), dim, hs(7f), Fonts.REGULAR);
+
+		setWidth((int) w);
+		setHeight((int) h);
+	}
+
+	private static String ellipsize(NanoVGManager nvg, String text, float size, float maxW, Font font) {
+
+		if (nvg.getTextWidth(text, size, font) <= maxW) {
+			return text;
+		}
+
+		String cut = text;
+
+		while (cut.length() > 1 && nvg.getTextWidth(cut + "...", size, font) > maxW) {
+			cut = cut.substring(0, cut.length() - 1);
+		}
+
+		return cut + "...";
+	}
+
+	private static String mmss(long ms) {
+
+		long sec = Math.max(0L, ms / 1000L);
+		return (sec / 60) + ":" + (sec % 60 < 10 ? "0" : "") + (sec % 60);
 	}
 
 	private void drawBar(List<LyricLine> ls, double t, int cur, boolean playing, float bx, float by) {
@@ -1200,11 +1436,17 @@ public class LyricsSkyMod extends HUDMod {
 			float a = alpha * anim.vis * (0.78f + 0.22f * anim.mix);
 
 			if (fShadow) {
-				nvg.drawText(words[k], sx(tx + 0.8f), sy(ty + 0.8f), NvgFonts.color(0f, 0f, 0f, a * 0.5f), hs(size), hudFont);
+				nvg.drawText(words[k], sx(tx + 0.8f), sy(ty + 0.8f), NvgFonts.color(0f, 0f, 0f, a * Math.min(0.9f, 0.5f * fShadowStrength)), hs(size), hudFont);
 			}
 
-			if (fGlow) {
-				nvg.drawTextGlowing(words[k], sx(tx), sy(ty), NvgFonts.color(cl[0], cl[1], cl[2], a), hs(6f), hs(size), hudFont);
+			float glowAmt = fGlow ? 1f : 0f;
+
+			if (fBeat) {
+				glowAmt = Math.max(glowAmt * 0.5f, e);
+			}
+
+			if (glowAmt > 0.05f) {
+				nvg.drawTextGlowing(words[k], sx(tx), sy(ty), NvgFonts.color(cl[0], cl[1], cl[2], a), hs(fBeat ? 2f + 6f * glowAmt : 6f), hs(size), hudFont);
 			} else {
 				nvg.drawText(words[k], sx(tx), sy(ty), NvgFonts.color(cl[0], cl[1], cl[2], a), hs(size), hudFont);
 			}
